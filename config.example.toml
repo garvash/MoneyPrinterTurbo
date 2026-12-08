@@ -102,6 +102,8 @@ tls_verify = true
 # "ofox" generates brand-new clips through the OFox multi-model video API
 # (Seedance / Wan and other text-to-video models behind one key); generation
 # is billed per submitted clip.
+# "comfyui" generates clips on your own ComfyUI server from a text-to-video
+# workflow (see comfyui_workflow_path below).
 # "openai_image" generates one image per script keyword through any
 # OpenAI-compatible /images/generations endpoint (local ComfyUI/SD gateways
 # or cloud relays) and renders it into a video clip.
@@ -278,6 +280,18 @@ metaso_minimax_base_url = "https://metaso.cn/api/minimax"
 metaso_minimax_resolution = "2K" # "768P" or "2K"
 metaso_minimax_poll_interval = 10
 metaso_minimax_run_timeout = 1800
+
+# Local ComfyUI text-to-video material source ("comfyui").
+# Export your workflow from ComfyUI with "Export (API)" and put the literal text
+# {{prompt}} where the scene prompt goes. A ready-made MiniMax H3 example is in
+# resource/comfyui/minimax_h3_t2v_api.json. To start each clip from the previous
+# clip's last frame, add a Load Image node whose image is the literal text
+# {{first_frame}} and wire it to your video node's first-frame input (the
+# example does this); the first clip runs without it.
+comfyui_base_url = "http://127.0.0.1:8188"
+comfyui_workflow_path = ""
+# Seconds to wait for one clip before stopping the task.
+comfyui_timeout = 1800
 
 # OpenAI-compatible text-to-image material source ("openai_image"). Point the
 # base URL at any endpoint that speaks the OpenAI /images/generations protocol:

@@ -23,6 +23,7 @@ from app.services import (
     aigei,
     codex_image,
     codex_oauth,
+    comfyui,
     elevenlabs_music,
     generation_progress,
     infistar_video,
@@ -113,7 +114,7 @@ _SUPPORTED_VIDEO_SOURCES = frozenset({
     "pexels", "pixabay", "coverr", "aigei", "local", "wavespeed",
     "volcengine_seedance", "ofox", "metaso_minimax", "muapi", "useapi",
     "loomloom", "openai_image", "codex_image", "useapi_image", "infistar",
-    "jalapeno",
+    "jalapeno", "comfyui",
 })
 
 
@@ -841,6 +842,7 @@ def get_video_materials(
     loomloom_video_request: loomloom.LoomLoomConfirmedVideoRequest | None = None,
     jalapeno_video_endpoint: volcengine_seedance.SeedanceEndpoint | None = None,
     codex_image_context: codex_image.CodexImageContext | None = None,
+    video_script: str = "",
 ):
     if params.video_source == "local":
         logger.info("\n\n## preprocess local materials")
@@ -921,6 +923,22 @@ def get_video_materials(
             return None
     else:
         logger.info(f"\n\n## downloading videos from {params.video_source}")
+        if params.video_source == "comfyui" and video_script:
+            # One described shot per clip-length of narration, in script order,
+            # so generated clips tell the script's story instead of looping keywords.
+            scene_count = max(
+                1, math.ceil(audio_duration * params.video_count / max(1, params.video_clip_duration))
+            )
+            scene_prompts = llm.generate_terms(
+                video_subject=params.video_subject,
+                video_script=video_script,
+                amount=scene_count,
+                scene_prompts=True,
+            )
+            if scene_prompts:
+                video_terms = scene_prompts
+            else:
+                logger.warning("scene prompt generation failed; sending search terms to ComfyUI")
         generation_options = (
             {"jalapeno_video_endpoint": jalapeno_video_endpoint}
             if params.video_source == "jalapeno" and jalapeno_video_endpoint is not None
@@ -1031,6 +1049,9 @@ def get_video_materials(
                 task_id, "materials", str(exc),
                 details={"infistar_task_id": remote_task_id} if remote_task_id else None,
             )
+            return None
+        except comfyui.ComfyUIError as exc:
+            _mark_task_failed(task_id, "materials", str(exc))
             return None
         except muapi.MuAPIError as exc:
             # MuAPI tasks are billable after acceptance.  Preserve the remote
@@ -1166,7 +1187,7 @@ def generate_final_videos(
         and bgm_service.should_use_bgm(params.bgm_type, params.bgm_volume)
     )
     # Matching preserves keyword order; batch allocation varies each keyword's candidates.
-    if params.match_materials_to_script:
+    if params.match_materials_to_script or params.video_source == "comfyui":
         video_concat_mode = VideoConcatMode.sequential
     elif params.video_count == 1:
         video_concat_mode = params.video_concat_mode
@@ -1833,6 +1854,17 @@ def _run_pipeline(
             "optional for local gateways that need no auth)",
         )
 
+    if (
+        stop_at in {"materials", "video"}
+        and params.video_source == "comfyui"
+        and not comfyui.is_enabled(config.snapshot_config_with_pending(config.app))
+    ):
+        return _mark_task_failed(
+            task_id,
+            "preflight",
+            "ComfyUI source requires comfyui_workflow_path in config.toml",
+        )
+
     # 只有完整成片流程需要视频配乐供应商。尽早阻止缺少 Key 的完整任务，避免
     # 先消耗 LLM、TTS 和素材服务额度；中间产物接口仍可独立使用。
     video_music_provider = _VIDEO_MUSIC_PROVIDERS.get(params.bgm_type)
@@ -2019,6 +2051,7 @@ def _run_pipeline(
         video_terms,
         audio_duration,
         loomloom_video_request=loomloom_video_request,
+        video_script=video_script,
         **({"codex_image_context": codex_image_context}
            if codex_image_context is not None else {}),
         **({"jalapeno_video_endpoint": jalapeno_video_endpoint}

@@ -1,0 +1,260 @@
+import json
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+import requests
+
+from app.config import config
+from app.services import comfyui, material
+
+WORKFLOW = {
+    "1": {"class_type": "CLIPTextEncode", "inputs": {"text": 'cinematic, {{prompt}}'}},
+    "2": {"class_type": "SaveVideo", "inputs": {"filename_prefix": "video/mpt"}},
+}
+HISTORY_OUTPUTS = {
+    "2": {
+        "images": [{"filename": "mpt_00001_.mp4", "subfolder": "video", "type": "output"}],
+        "animated": [True],
+    }
+}
+
+
+@pytest.fixture(autouse=True)
+def workflow_file(tmp_path):
+    original_app = dict(config.app)
+    path = tmp_path / "workflow_api.json"
+    path.write_text(json.dumps(WORKFLOW), encoding="utf-8")
+    config.app.update({
+        "comfyui_base_url": "http://comfy.test:8188/",
+        "comfyui_workflow_path": str(path),
+        "comfyui_timeout": 30,
+    })
+    with patch.object(comfyui, "POLL_INTERVAL_SECONDS", 0):
+        yield path
+    config.app.clear()
+    config.app.update(original_app)
+
+
+def _response(payload, status_code=200):
+    return SimpleNamespace(status_code=status_code, json=lambda: payload, text=json.dumps(payload))
+
+
+def test_prompt_with_quotes_is_substituted_without_breaking_json():
+    workflow = comfyui.load_workflow('a "red" car')
+    assert workflow["1"]["inputs"]["text"] == 'cinematic, a "red" car'
+
+
+def test_ui_format_workflow_is_rejected(workflow_file):
+    workflow_file.write_text(json.dumps({"nodes": [], "links": []}), encoding="utf-8")
+    with pytest.raises(comfyui.ComfyUIError, match="Export \\(API\\)"):
+        comfyui.load_workflow("x")
+
+
+def test_missing_placeholder_is_rejected(workflow_file):
+    workflow_file.write_text(json.dumps({"1": {"class_type": "X", "inputs": {}}}), encoding="utf-8")
+    with pytest.raises(comfyui.ComfyUIError, match="placeholder"):
+        comfyui.load_workflow("x")
+
+
+def test_generate_video_returns_view_url_for_the_video_output():
+    history = [
+        _response({}),
+        _response({"p1": {"status": {"status_str": "success", "completed": True}, "outputs": HISTORY_OUTPUTS}}),
+    ]
+    with patch.object(comfyui.requests, "post", return_value=_response({"prompt_id": "p1"})) as post, \
+            patch.object(comfyui.requests, "get", side_effect=history):
+        url = comfyui.generate_video("sunset")
+    assert post.call_args.args[0] == "http://comfy.test:8188/prompt"
+    assert post.call_args.kwargs["json"]["prompt"]["1"]["inputs"]["text"] == "cinematic, sunset"
+    assert url == (
+        "http://comfy.test:8188/view?filename=mpt_00001_.mp4&subfolder=video"
+        "&type=output&prompt_id=p1"
+    )
+
+
+def test_failed_job_returns_empty_so_the_next_scene_can_run():
+    failed = _response({"p1": {"status": {"status_str": "error", "completed": False}, "outputs": {}}})
+    with patch.object(comfyui.requests, "post", return_value=_response({"prompt_id": "p1"})), \
+            patch.object(comfyui.requests, "get", return_value=failed):
+        assert comfyui.generate_video("sunset") == ""
+
+
+def test_unreachable_server_raises():
+    with patch.object(comfyui.requests, "post", side_effect=requests.ConnectionError("refused")):
+        with pytest.raises(comfyui.ComfyUIError, match="cannot reach"):
+            comfyui.generate_video("sunset")
+
+
+def test_rejected_workflow_raises():
+    with patch.object(comfyui.requests, "post", return_value=_response({"error": "bad node"}, 400)):
+        with pytest.raises(comfyui.ComfyUIError, match="HTTP 400"):
+            comfyui.generate_video("sunset")
+
+
+def test_material_loop_stops_once_voiceover_is_covered(tmp_path):
+    urls = iter(["http://u/1", "", "http://u/3", "http://u/4"])
+    with patch.object(material.comfyui, "generate_video", side_effect=lambda term, **_: next(urls)) as gen, \
+            patch.object(material, "_save_generated_video_with_retry", side_effect=lambda url, *_: f"{tmp_path}/{url[-1]}.mp4"), \
+            patch.object(material, "_get_downloaded_video_duration", return_value=6.0), \
+            patch.object(material, "_persist_material_sources") as persist:
+        paths = material.download_videos(
+            task_id="t1",
+            search_terms=["a", "b", "c", "d", "e"],
+            source="comfyui",
+            audio_duration=9.0,
+            max_clip_duration=5,
+        )
+    # "b" failed and was skipped; 5s + 5s covers 9s, so "d" and "e" never run.
+    assert paths == [f"{tmp_path}/1.mp4", f"{tmp_path}/3.mp4"]
+    assert gen.call_count == 3
+    assert len(persist.call_args.args[1]) == 2
+
+
+def test_task_sends_script_scene_prompts_not_keywords_to_comfyui():
+    from app.models.schema import VideoParams
+    from app.services import llm, state as sm
+    from app.services import task as task_service
+
+    params = VideoParams(
+        video_subject="fire safety", video_source="comfyui", video_clip_duration=5
+    )
+    scenes = ["A woman wakes to a smoke alarm.", "The same woman touches the door."]
+    with (
+        patch.object(llm, "generate_terms", return_value=scenes) as generate_terms,
+        patch.object(task_service.material, "download_videos", return_value=["a.mp4"]) as download,
+        patch.object(sm.state, "update_task"),
+    ):
+        result = task_service.get_video_materials(
+            "t", params, ["fire alarm"], audio_duration=11, video_script="Smoke rises..."
+        )
+
+    assert result == ["a.mp4"]
+    assert generate_terms.call_args.kwargs["scene_prompts"] is True
+    assert generate_terms.call_args.kwargs["video_script"] == "Smoke rises..."
+    assert generate_terms.call_args.kwargs["amount"] == 3  # ceil(11s / 5s)
+    assert download.call_args.kwargs["search_terms"] == scenes
+
+
+def test_task_falls_back_to_keywords_when_scene_prompts_fail():
+    from app.models.schema import VideoParams
+    from app.services import llm, state as sm
+    from app.services import task as task_service
+
+    params = VideoParams(video_subject="fire safety", video_source="comfyui")
+    with (
+        patch.object(llm, "generate_terms", return_value=[]),
+        patch.object(task_service.material, "download_videos", return_value=["a.mp4"]) as download,
+        patch.object(sm.state, "update_task"),
+    ):
+        task_service.get_video_materials(
+            "t", params, ["fire alarm"], audio_duration=5, video_script="Smoke rises..."
+        )
+
+    assert download.call_args.kwargs["search_terms"] == ["fire alarm"]
+
+
+def test_comfyui_error_fails_the_task_cleanly():
+    from app.models.schema import VideoParams
+    from app.services import state as sm
+    from app.services import task as task_service
+
+    params = VideoParams(video_subject="fire safety", video_source="comfyui")
+    with (
+        patch.object(
+            task_service.material, "download_videos",
+            side_effect=comfyui.ComfyUIError("cannot reach ComfyUI"),
+        ),
+        patch.object(sm.state, "update_task") as update_task,
+    ):
+        result = task_service.get_video_materials("t", params, ["fire alarm"], audio_duration=5)
+
+    assert result is None
+    assert "cannot reach ComfyUI" in str(update_task.call_args)
+
+
+def test_scene_prompt_mode_asks_for_described_shots_in_script_order(monkeypatch):
+    from app.services import llm
+
+    sent = {}
+
+    def generate(prompt, **_):
+        sent["prompt"] = prompt
+        return '["A woman wakes to a smoke alarm, slow push-in.", "She touches the door."]'
+
+    monkeypatch.setattr(llm, "_generate_response", generate)
+    prompts = llm.generate_terms(
+        "fire safety", "Search terms stay untouched here.", amount=2, scene_prompts=True
+    )
+
+    assert prompts == ["A woman wakes to a smoke alarm, slow push-in.", "She touches the door."]
+    assert "Scene Prompt Writer" in sent["prompt"]
+    assert "same order as the script narration" in sent["prompt"]
+    assert "1-3 words" not in sent["prompt"]
+    assert "Search terms stay untouched here." in sent["prompt"]
+
+
+CHAINED_WORKFLOW = {
+    "1": {"class_type": "MiniMaxH3ImageToVideo",
+          "inputs": {"prompt": "{{prompt}}", "first_frame": ["9", 0], "width": ["7", 0]}},
+    "7": {"class_type": "ResolutionSelector", "inputs": {}},
+    "9": {"class_type": "LoadImage", "inputs": {"image": "{{first_frame}}"}},
+}
+
+
+def test_first_clip_drops_the_first_frame_node_and_its_link(workflow_file):
+    workflow_file.write_text(json.dumps(CHAINED_WORKFLOW), encoding="utf-8")
+    workflow = comfyui.load_workflow("smoke")
+    assert "9" not in workflow
+    assert workflow["1"]["inputs"] == {"prompt": "smoke", "width": ["7", 0]}
+
+
+def test_later_clips_load_the_uploaded_first_frame(workflow_file, tmp_path):
+    workflow_file.write_text(json.dumps(CHAINED_WORKFLOW), encoding="utf-8")
+    frame = tmp_path / "last.png"
+    frame.write_bytes(b"png")
+    done = _response({"p1": {"status": {"status_str": "success", "completed": True}, "outputs": HISTORY_OUTPUTS}})
+    posts = [_response({"name": "mpt_x.png", "subfolder": "", "type": "input"}), _response({"prompt_id": "p1"})]
+    with patch.object(comfyui.requests, "post", side_effect=posts) as post,             patch.object(comfyui.requests, "get", return_value=done):
+        comfyui.generate_video("smoke", first_frame=str(frame))
+    upload, queue = post.call_args_list
+    assert upload.args[0] == "http://comfy.test:8188/upload/image"
+    sent = queue.kwargs["json"]["prompt"]
+    assert sent["9"]["inputs"]["image"] == "mpt_x.png"
+    assert sent["1"]["inputs"]["first_frame"] == ["9", 0]
+
+
+def test_workflow_without_first_frame_placeholder_ignores_the_frame(tmp_path):
+    frame = tmp_path / "last.png"
+    frame.write_bytes(b"png")
+    done = _response({"p1": {"status": {"status_str": "success", "completed": True}, "outputs": HISTORY_OUTPUTS}})
+    with patch.object(comfyui.requests, "post", return_value=_response({"prompt_id": "p1"})) as post,             patch.object(comfyui.requests, "get", return_value=done):
+        comfyui.generate_video("smoke", first_frame=str(frame))
+    assert post.call_count == 1  # no upload
+
+
+def test_extract_last_frame_returns_the_final_frame(tmp_path):
+    from PIL import Image
+    from app.utils import utils
+
+    video = tmp_path / "clip.mp4"
+    import subprocess
+    subprocess.run([
+        utils.get_ffmpeg_binary(), "-v", "error", "-y",
+        "-f", "lavfi", "-i", "color=c=red:s=64x64:d=1:r=24",
+        "-f", "lavfi", "-i", "color=c=blue:s=64x64:d=1:r=24",
+        "-filter_complex", "[0][1]concat=n=2:v=1", "-pix_fmt", "yuv420p", str(video),
+    ], check=True)
+    frame = comfyui.extract_last_frame(str(video))
+    red, green, blue = Image.open(frame).convert("RGB").getpixel((32, 32))
+    assert blue > 200 and red < 60
+
+
+def test_material_loop_chains_each_clip_from_the_previous_last_frame(workflow_file, tmp_path):
+    workflow_file.write_text(json.dumps(CHAINED_WORKFLOW), encoding="utf-8")
+    with patch.object(material.comfyui, "generate_video", side_effect=["http://u/1", "http://u/2"]) as gen,             patch.object(material, "_save_generated_video_with_retry", side_effect=lambda url, *_: f"{tmp_path}/{url[-1]}.mp4"),             patch.object(material.comfyui, "extract_last_frame", side_effect=lambda path: path + ".png"),             patch.object(material, "_get_downloaded_video_duration", return_value=5.0),             patch.object(material, "_persist_material_sources"):
+        material.download_videos(
+            task_id="t1", search_terms=["a", "b"], source="comfyui",
+            audio_duration=10.0, max_clip_duration=5,
+        )
+    assert [call.kwargs["first_frame"] for call in gen.call_args_list] == ["", f"{tmp_path}/1.mp4.png"]

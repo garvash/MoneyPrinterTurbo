@@ -45,6 +45,7 @@ SUPPORTED_SOURCES = {
     "openai_image",
     "codex_image",
     "useapi_image",
+    "comfyui",
     "local",
 }
 VOLCENGINE_ARK_API_KEY_URL = (
@@ -574,6 +575,10 @@ def missing_config(config_path: Path, cli_args: list[str]) -> tuple[str, list[st
         for field in ("openai_image_base_url", "openai_image_model"):
             if not _has_configured_value(_plain_config_value(text, field)):
                 missing.append(field)
+    elif source == "comfyui":
+        # Local ComfyUI needs no key; the runtime only requires the workflow file.
+        if not _has_configured_value(_plain_config_value(text, "comfyui_workflow_path")):
+            missing.append("comfyui_workflow_path")
     elif source != "local":
         value = _plain_config_value(text, f"{source}_api_keys")
         if not _has_configured_value(value):

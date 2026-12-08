@@ -29,6 +29,7 @@ from app.models.schema import ImageMotion, MaterialInfo, VideoAspect, VideoConca
 from app.services import (
     aigei,
     codex_image,
+    comfyui,
     generation_progress,
     infistar_video,
     jalapeno_video,
@@ -2730,6 +2731,16 @@ def download_videos(
             max_clip_duration=max_clip_duration,
             material_directory=material_directory,
         )
+    if source == "comfyui":
+        # Local generation costs GPU time, not money, but each clip still takes
+        # minutes: generate scene by scene and stop once the voiceover is covered.
+        return _download_videos_comfyui_on_demand(
+            task_id=task_id,
+            search_terms=search_terms,
+            audio_duration=audio_duration,
+            max_clip_duration=max_clip_duration,
+            material_directory=material_directory,
+        )
     if source in {"openai_image", "codex_image", "useapi_image"}:
         # 与 WaveSpeed 相同的按需付费语义：文生图按张计费，逐段生成、凑够
         # 所需时长立即停止。生成结果是一次性的本地图片文件，也不参与 24
@@ -2970,6 +2981,54 @@ def _download_videos_wavespeed_on_demand(
             break
     logger.success(f"generated and downloaded {len(video_paths)} videos")
     _persist_material_sources(task_id, material_sources)
+    return video_paths
+
+
+def _download_videos_comfyui_on_demand(
+    *,
+    task_id: str,
+    search_terms: List[str],
+    audio_duration: float,
+    max_clip_duration: int,
+    material_directory: str,
+) -> List[str]:
+    """Generate clips on the local ComfyUI one script keyword at a time.
+
+    A failed job skips its keyword; an unreachable or misconfigured ComfyUI
+    stops the task, because every later keyword would fail the same way.
+    """
+    video_paths: List[str] = []
+    material_sources: list[dict[str, Any]] = []
+    total_duration = 0.0
+    chain_frames = comfyui.uses_first_frame()
+    first_frame = ""
+    try:
+        for search_term in search_terms:
+            if total_duration >= audio_duration:
+                break
+            video_url = comfyui.generate_video(search_term, first_frame=first_frame)
+            if not video_url:
+                continue
+            saved_video_path = _save_generated_video_with_retry(
+                video_url, material_directory, "comfyui"
+            )
+            if not saved_video_path:
+                continue
+            item = MaterialInfo()
+            item.provider = "comfyui"
+            item.url = video_url
+            item.duration = _get_downloaded_video_duration(saved_video_path)
+            item.source_info = {"provider": "comfyui", "search_term": search_term}
+            logger.info(f"video saved: {saved_video_path}")
+            video_paths.append(saved_video_path)
+            material_sources.append(_material_source_record(item, saved_video_path))
+            total_duration += min(max_clip_duration, item.duration)
+            if chain_frames:
+                # The next clip starts where this one ends, so cuts stay continuous.
+                first_frame = comfyui.extract_last_frame(saved_video_path)
+    finally:
+        _persist_material_sources(task_id, material_sources)
+    logger.success(f"generated and downloaded {len(video_paths)} comfyui videos")
     return video_paths
 
 

@@ -1117,9 +1117,28 @@ def generate_terms(
     app_config=None,
     *,
     keyword_language: Literal["en", "zh"] = "en",
+    scene_prompts: bool = False,
 ) -> List[str]:
     video_script = utils.remove_pause_tags(video_script or "").strip()
-    if match_script_order:
+    if scene_prompts:
+        # Text-to-video models need a described shot, not a stock-search keyword,
+        # and the shots must follow the narration to read as one story.
+        goal = (
+            f"Write {amount} chronological text-to-video scene prompts that "
+            "illustrate the video script from start to finish, one scene per "
+            "consecutive part of the narration."
+        )
+        ordering_rule = (
+            "6. keep the prompts in the same order as the script narration; "
+            "prompt N must show what the narrator says in part N of the script."
+        )
+        output_example = json.dumps([
+            "A young woman in a grey hoodie wakes in a dim apartment as a smoke "
+            "alarm flashes red, slow push-in, cinematic lighting.",
+            "The same young woman in a grey hoodie presses the back of her hand "
+            "against the apartment door, close-up, tense, cinematic lighting.",
+        ][:amount])
+    elif match_script_order:
         goal = (
             f"Generate {amount} chronological stock-video search terms that follow "
             "the order of topics in the video script."
@@ -1151,12 +1170,24 @@ def generate_terms(
         "each search term should consist of 1-3 words, "
         "always add the main subject of the video."
     )
+    noun = "prompts" if scene_prompts else "search terms"
+    if scene_prompts:
+        term_rule = (
+            "each prompt is one or two sentences (at most 60 words) describing "
+            "exactly what the camera shows: subject, action, setting, lighting "
+            "and camera movement. Describe the same main character, setting and "
+            "visual style in the same words in every prompt so the clips form "
+            "one continuous story. No on-screen text, captions or logos."
+        )
     language_rule = "reply with english search terms only."
     language_reminder = (
         "Please note that you must use English for generating video search terms; "
         "Chinese is not accepted."
     )
-    if keyword_language == "zh":
+    if scene_prompts:
+        language_rule = "write the prompts in english only."
+        language_reminder = ""
+    elif keyword_language == "zh":
         term_rule = (
             "每个关键词用简短的中文短语描述一个素材库里可检索的画面，"
             "提取人物、物体、动作或场景。避开抽象概念和重复画面，"
@@ -1179,16 +1210,16 @@ def generate_terms(
         )
 
     prompt = f"""
-# Role: Video Search Terms Generator
+# Role: {"Text-to-Video Scene Prompt Writer" if scene_prompts else "Video Search Terms Generator"}
 
 ## Goals:
 {goal}
 
 ## Constrains:
-1. the search terms are to be returned as a json-array of strings.
+1. the {noun} are to be returned as a json-array of strings.
 2. {term_rule}
 3. you must only return the json-array of strings. you must not return anything else. you must not return the script.
-4. the search terms must be related to the subject of the video.
+4. the {noun} must be related to the subject of the video.
 5. {language_rule}
 {ordering_rule}
 

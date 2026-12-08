@@ -51,6 +51,7 @@ from app.services import material_upload as material_upload_service
 from app.services import (
     aigei,
     cache_manager,
+    comfyui,
     llm,
     loomloom,
     material,
@@ -153,6 +154,7 @@ VIDEO_SOURCE_GROUPS = {
         "wavespeed",
         "muapi",
         "useapi",
+        "comfyui",
     ),
     "ai_image": ("openai_image", "codex_image", "useapi_image"),
     "local": ("local",),
@@ -3465,6 +3467,7 @@ def _material_provider_labels():
         "wavespeed": tr("WaveSpeed AI Video"),
         "muapi": tr("MuAPI AI Video"),
         "useapi": tr("useapi.net AI Video"),
+        "comfyui": tr("Local ComfyUI Video"),
         "openai_image": tr("OpenAI Compatible Text-to-Image"),
         "codex_image": tr("codex.image.label"),
         "useapi_image": tr("useapi.net Nano Banana Images"),
@@ -4225,6 +4228,38 @@ def _render_material_provider_settings(provider):
 
         with st.container():
             render_codex_login(tr)
+    elif provider == "comfyui":
+        st.markdown(f"**{tr('Local ComfyUI Video')}**")
+        for field, label, placeholder, help_key in (
+            ("comfyui_base_url", "ComfyUI Base URL", comfyui.DEFAULT_BASE_URL, None),
+            (
+                "comfyui_workflow_path",
+                "ComfyUI Workflow Path",
+                "C:/path/to/workflow_api.json",
+                "ComfyUI Workflow Path Help",
+            ),
+        ):
+            value = st.text_input(
+                tr(label),
+                value=str(app_settings.get(field, "") or ""),
+                placeholder=placeholder,
+                help=tr(help_key) if help_key else None,
+                key=f"{field}_input",
+                on_change=_save_settings_change,
+                args=("app", field, f"{field}_input", lambda value: value.strip()),
+            )
+            _set_runtime_config("app", field, value.strip())
+        comfyui_timeout = st.number_input(
+            tr("ComfyUI Timeout (seconds)"),
+            min_value=60,
+            max_value=14400,
+            value=int(app_settings.get("comfyui_timeout", comfyui.DEFAULT_TIMEOUT_SECONDS)),
+            step=60,
+            key="comfyui_timeout_input",
+            on_change=_save_settings_change,
+            args=("app", "comfyui_timeout", "comfyui_timeout_input", int),
+        )
+        _set_runtime_config("app", "comfyui_timeout", int(comfyui_timeout))
     elif provider == "openai_image":
         st.markdown(f"**{tr('OpenAI Compatible Text-to-Image')}**")
 
@@ -9573,6 +9608,13 @@ def _render_generation_controls(
                 _remove_active_generation_task(task_id)
                 st.error(tr(error.key).format(**error.params))
                 st.stop()
+
+        if params.video_source == "comfyui" and not comfyui.is_enabled(
+            config.snapshot_config_with_pending(config.app)
+        ):
+            _remove_active_generation_task(task_id)
+            st.error(tr("Please set the ComfyUI workflow path in Settings"))
+            st.stop()
 
         if params.video_source == "openai_image" and not material.is_openai_image_enabled(
             config.snapshot_config_with_pending(config.app)

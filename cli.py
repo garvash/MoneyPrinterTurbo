@@ -53,6 +53,7 @@ _CLI_VIDEO_SOURCES = (
     "openai_image",
     "codex_image",
     "useapi_image",
+    "comfyui",
     "local",
 )
 
