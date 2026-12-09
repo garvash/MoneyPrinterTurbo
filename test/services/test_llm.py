@@ -601,7 +601,7 @@ class TestLiteLLMProvider(unittest.TestCase):
         self.assertEqual(requesty.api_key_url, "https://app.requesty.ai/api-keys")
         self.assertEqual(requesty.model_docs_url, "https://www.requesty.ai/models")
         futureinfra = get_llm_provider("futureinfra")
-        self.assertEqual(futureinfra.default_model, "openai/gpt-4o-mini")
+        self.assertEqual(futureinfra.default_model, "openai/gpt-6-luna")
         self.assertEqual(futureinfra.default_base_url, "https://futureinfra.ai/v1/ai")
         self.assertEqual(futureinfra.adapter, "openai_compatible")
         self.assertTrue(futureinfra.requires_api_key)
@@ -736,6 +736,15 @@ class TestLiteLLMProvider(unittest.TestCase):
         self.assertEqual(
             worldrouter.model_docs_url, "https://www.worldrouter.ai/models"
         )
+        impact_relay = get_llm_provider("impact_relay")
+        self.assertEqual(impact_relay.default_model, "deepseek-v4.1-flash-free")
+        self.assertEqual(
+            impact_relay.default_base_url, "https://api.impact-relay.com/v1"
+        )
+        self.assertEqual(impact_relay.adapter, "openai_compatible")
+        self.assertTrue(impact_relay.requires_api_key)
+        self.assertEqual(impact_relay.api_key_url, "https://impact-relay.com/api-keys")
+        self.assertEqual(impact_relay.model_docs_url, "https://impact-relay.com/models")
         iflytek = get_llm_provider("iflytek")
         self.assertEqual(iflytek.default_model, "spark-x2.5")
         self.assertEqual(
@@ -802,6 +811,8 @@ class TestLiteLLMProvider(unittest.TestCase):
                 "apixo",
                 "apinebula",
                 "jalapeno",
+                "modelflare",
+                "modelgo",
                 "infistar",
                 "shengsuanyun",
                 "apimart",
@@ -829,6 +840,7 @@ class TestLiteLLMProvider(unittest.TestCase):
                 "trustedrouter",
                 "llmtr",
                 "worldrouter",
+                "impact_relay",
                 "ollama",
                 "claude_code",
                 "oneapi",
@@ -1413,7 +1425,7 @@ class TestLiteLLMProvider(unittest.TestCase):
         fake_litellm = types.SimpleNamespace()
 
         def _completion(**kwargs):
-            self.assertEqual(kwargs["model"], "openai/gpt-4o-mini")
+            self.assertEqual(kwargs["model"], "openai/gpt-6-luna")
             message = types.SimpleNamespace(content="default model")
             choice = types.SimpleNamespace(message=message)
             return types.SimpleNamespace(choices=[choice])

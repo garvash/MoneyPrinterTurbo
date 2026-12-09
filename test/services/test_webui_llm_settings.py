@@ -44,6 +44,8 @@ def _make_kimi_poll_due(app):
 @pytest.mark.parametrize("provider,base_url,model,tip", [
     ("fluxionai", "https://fluxionai.space/v1", "gpt-5.5", "OpenAI 接口分组"),
     ("apixo", "https://llm.apixo.ai/v1", "gpt-5.4-mini", "OpenAI Responses API"),
+    ("modelflare", "https://modelflare.dev/v1", "gpt-5.6-sol", "Modelflare 配置说明"),
+    ("modelgo", "https://api.modelgo.ai/v1", "deepseek-flash", "ModelGo 配置说明"),
 ])
 def test_gateway_settings_defaults_and_connection_button(provider, base_url, model, tip):
     """真实运行 Streamlit 组件：检查默认值、配置覆盖及连接测试入口，不写用户配置。"""
@@ -303,8 +305,8 @@ def test_ai_video_settings_prioritize_sponsors_and_own_shengsuan_key():
         providers = app.selectbox(key="settings_material_provider_ai_video_select_en")
         assert providers.options == [messages.get(key, english.get(key, key)) for key in (
             "Metaso MiniMax H3", "OFox AI Video", "Shengsuan Cloud AI Video",
-            "Volcano Engine Seedance", "Infistar AI Video", "Jalapeno Cloud AI Video",
-            "WaveSpeed AI Video", "MuAPI AI Video", "useapi.net AI Video",
+            "Volcano Engine Seedance", "Infistar AI Video", "Modelflare AI Video",
+            "Jalapeno Cloud AI Video", "WaveSpeed AI Video", "MuAPI AI Video", "useapi.net AI Video",
             "Local ComfyUI Video",
         )]
         assert providers.value == "loomloom"

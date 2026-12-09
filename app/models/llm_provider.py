@@ -189,6 +189,13 @@ class LLMProviderSpec:
         )
 
 
+_MODELFLARE_TRACKING_QUERY = "utm_source=github&utm_campaign=moneyprinterturbo"
+_MODELGO_TRACKING_QUERY = (
+    "utm_source=moneyprinterturbo&utm_medium=sponsorship&utm_content=readme&"
+    "campaign_id=moneyprinterturbo&ad_group_id=readme"
+)
+
+
 # 元组顺序就是 WebUI 下拉框顺序。新增普通 OpenAI-compatible Provider 时，
 # 通常只需要在这里增加一项并补充 locale；只有协议不同的 Provider 才需要在
 # app/services/llm.py 中增加对应 adapter 实现。
@@ -424,6 +431,22 @@ LLM_PROVIDER_REGISTRY = (
         model_docs_url="https://www.jalapeno-cloud.ai/models",
     ),
     LLMProviderSpec(
+        "modelflare",
+        "Modelflare",
+        api_key_url=f"https://modelflare.dev/sign-up?{_MODELFLARE_TRACKING_QUERY}",
+        default_model="gpt-5.6-sol",
+        default_base_url="https://modelflare.dev/v1",
+        model_docs_url=f"https://modelflare.dev/pricing?{_MODELFLARE_TRACKING_QUERY}",
+    ),
+    LLMProviderSpec(
+        "modelgo",
+        "ModelGo",
+        api_key_url=f"https://modelgo.ai/?{_MODELGO_TRACKING_QUERY}",
+        default_model="deepseek-flash",
+        default_base_url="https://api.modelgo.ai/v1",
+        model_docs_url=f"https://modelgo.ai/models?{_MODELGO_TRACKING_QUERY}",
+    ),
+    LLMProviderSpec(
         "infistar",
         "Infistar",
         api_key_url="https://infistar.cc/keys",
@@ -544,7 +567,7 @@ LLM_PROVIDER_REGISTRY = (
         "futureinfra",
         "FutureInfra",
         api_key_url="https://futureinfra.ai/console/?screen=ai-router",
-        default_model="openai/gpt-4o-mini",
+        default_model="openai/gpt-6-luna",
         default_base_url="https://futureinfra.ai/v1/ai",
         model_docs_url="https://futureinfra.ai/ai/",
     ),
@@ -652,6 +675,14 @@ LLM_PROVIDER_REGISTRY = (
         default_base_url="https://inference-api.worldrouter.ai/v1",
         model_docs_url="https://www.worldrouter.ai/models",
     ),
+    LLMProviderSpec(
+        "impact_relay",
+        "Impact Relay",
+        api_key_url="https://impact-relay.com/api-keys",
+        default_model="deepseek-v4.1-flash-free",
+        default_base_url="https://api.impact-relay.com/v1",
+        model_docs_url="https://impact-relay.com/models",
+    ),
     # 本地部署与通用网关
     LLMProviderSpec(
         "ollama",
@@ -685,7 +716,7 @@ LLM_PROVIDER_REGISTRY = (
         "litellm",
         "LiteLLM",
         adapter="litellm",
-        default_model="openai/gpt-4o-mini",
+        default_model="openai/gpt-6-luna",
         requires_api_key=False,
         requires_base_url=False,
         show_api_key=False,
