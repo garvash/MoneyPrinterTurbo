@@ -435,6 +435,8 @@
     "Local Material": "本地文件",
     "Volcano Engine Ark API Key Help": "可选。如果已在“大模型设置”中配置火山引擎方舟 API Key，或设置了 VOLCENGINE_ARK_API_KEY，可在此留空并直接复用。",
     "Local ComfyUI Video": "本地 ComfyUI 视频",
+    "Draft (placeholder cards)": "草稿（占位卡片）",
+    "Draft Help": "用每个镜头一张卡片代替 ComfyUI 片段渲染完整视频，几秒内即可检查故事和节奏。关闭草稿后重新生成该任务，即可渲染相同的镜头。",
     "ComfyUI Base URL": "ComfyUI 地址",
     "ComfyUI Workflow Path": "ComfyUI 工作流路径",
     "ComfyUI Timeout (seconds)": "ComfyUI 超时（秒）",

@@ -321,6 +321,8 @@
     "Local Material": "Lokal fayllar",
     "Volcano Engine Ark API Key Help": "Volcano Engine Ark API açarı artıq LLM parametrlərində və ya VOLCENGINE_ARK_API_KEY vasitəsilə konfiqurasiya edilibsə, istəyə bağlıdır.",
     "Local ComfyUI Video": "Local ComfyUI Video",
+    "Draft (placeholder cards)": "Qaralama (yer tutan kartlar)",
+    "Draft Help": "ComfyUI klipləri əvəzinə hər çəkiliş üçün bir kartla bütün videonu hazırlayır, hekayəni və tempi saniyələr ərzində yoxlamaq üçün. Eyni çəkilişləri hazırlamaq üçün tapşırığı Qaralama söndürülmüş halda yenidən yaradın.",
     "ComfyUI Base URL": "ComfyUI Base URL",
     "ComfyUI Workflow Path": "ComfyUI Workflow Path",
     "ComfyUI Timeout (seconds)": "ComfyUI Timeout (seconds)",

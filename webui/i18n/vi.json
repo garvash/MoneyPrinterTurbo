@@ -321,6 +321,8 @@
     "Local Material": "Tệp cục bộ",
     "Volcano Engine Ark API Key Help": "Không bắt buộc nếu khóa Volcano Engine Ark đã được cấu hình trong Cài đặt LLM hoặc qua VOLCENGINE_ARK_API_KEY.",
     "Local ComfyUI Video": "Local ComfyUI Video",
+    "Draft (placeholder cards)": "Bản nháp (thẻ giữ chỗ)",
+    "Draft Help": "Dựng toàn bộ video với một thẻ cho mỗi cảnh thay vì clip ComfyUI, để kiểm tra cốt truyện và nhịp độ trong vài giây. Tạo lại tác vụ với Bản nháp tắt để dựng đúng các cảnh đó.",
     "ComfyUI Base URL": "ComfyUI Base URL",
     "ComfyUI Workflow Path": "ComfyUI Workflow Path",
     "ComfyUI Timeout (seconds)": "ComfyUI Timeout (seconds)",

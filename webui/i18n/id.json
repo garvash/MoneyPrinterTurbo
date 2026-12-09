@@ -321,6 +321,8 @@
     "Local Material": "File lokal",
     "Volcano Engine Ark API Key Help": "Opsional jika Kunci API Volcano Engine Ark sudah dikonfigurasi di Pengaturan LLM atau melalui VOLCENGINE_ARK_API_KEY.",
     "Local ComfyUI Video": "Local ComfyUI Video",
+    "Draft (placeholder cards)": "Draf (kartu sementara)",
+    "Draft Help": "Merender video lengkap dengan satu kartu per adegan alih-alih klip ComfyUI, untuk memeriksa cerita dan tempo dalam hitungan detik. Buat ulang tugas dengan Draf nonaktif untuk merender adegan yang sama.",
     "ComfyUI Base URL": "ComfyUI Base URL",
     "ComfyUI Workflow Path": "ComfyUI Workflow Path",
     "ComfyUI Timeout (seconds)": "ComfyUI Timeout (seconds)",

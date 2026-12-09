@@ -321,6 +321,8 @@
     "Local Material": "Arquivos locais",
     "Volcano Engine Ark API Key Help": "Opcional se uma chave do Volcano Engine Ark já estiver configurada nas configurações de LLM ou via VOLCENGINE_ARK_API_KEY.",
     "Local ComfyUI Video": "Local ComfyUI Video",
+    "Draft (placeholder cards)": "Rascunho (cartões provisórios)",
+    "Draft Help": "Renderiza o vídeo completo com um cartão por plano em vez de clipes do ComfyUI, para verificar a história e o ritmo em segundos. Gere a tarefa novamente sem Rascunho para renderizar os mesmos planos.",
     "ComfyUI Base URL": "ComfyUI Base URL",
     "ComfyUI Workflow Path": "ComfyUI Workflow Path",
     "ComfyUI Timeout (seconds)": "ComfyUI Timeout (seconds)",

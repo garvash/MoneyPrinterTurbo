@@ -1579,6 +1579,21 @@ def _apply_pending_task_restore():
     return True
 
 
+def _restored_scene_prompts_state(params):
+    """Remember a restored task's ComfyUI shots together with the script they describe."""
+    prompts = [str(p) for p in params.get("scene_prompts") or [] if str(p).strip()]
+    if not prompts:
+        return None
+    return {"script": params.get("video_script") or "", "prompts": prompts}
+
+
+def _pinned_scene_prompts(stored, video_script):
+    # Shots written for another script would show the wrong story, so an edit drops them.
+    if not stored or stored.get("script") != (video_script or ""):
+        return None
+    return list(stored["prompts"])
+
+
 def _apply_restored_params(params):
     """
     把一份完整的生成参数写回页面控件状态。
@@ -1595,6 +1610,8 @@ def _apply_restored_params(params):
     st.session_state["video_subject"] = params.get("video_subject") or ""
     st.session_state["video_script"] = params.get("video_script") or ""
     st.session_state["video_terms"] = str(video_terms)
+    st.session_state["comfyui_draft_checkbox"] = bool(params.get("draft", False))
+    st.session_state["restored_scene_prompts"] = _restored_scene_prompts_state(params)
     _set_stable_widget_value(
         "script_language_select", params.get("video_language") or ""
     )
@@ -6510,6 +6527,13 @@ def _render_video_settings(panel, params):
                 )
                 _set_runtime_config("ui", "image_motion", params.image_motion.value)
 
+            if params.video_source == "comfyui":
+                params.draft = st.checkbox(
+                    tr("Draft (placeholder cards)"),
+                    key="comfyui_draft_checkbox",
+                    help=tr("Draft Help"),
+                )
+
             # MiniMax H3 的远端时长范围是 4～15 秒。选择秘塔时使用完整能力
             # 范围，既避免 2/3 秒被按 4 秒计费，也让 WebUI 与 CLI、服务层一致。
             if params.video_source == "infistar":
@@ -9705,7 +9729,11 @@ def _render_generation_controls(
                 st.error(tr(error.key).format(**error.params))
                 st.stop()
 
-        if params.video_source == "comfyui" and not comfyui.is_enabled(
+        if params.video_source == "comfyui":
+            params.scene_prompts = _pinned_scene_prompts(
+                st.session_state.get("restored_scene_prompts"), params.video_script
+            )
+        if params.video_source == "comfyui" and not params.draft and not comfyui.is_enabled(
             config.snapshot_config_with_pending(config.app)
         ):
             _remove_active_generation_task(task_id)
