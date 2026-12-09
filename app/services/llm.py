@@ -1146,13 +1146,16 @@ def generate_terms(
         )
         ordering_rule = (
             "6. keep the prompts in the same order as the script narration; "
-            "prompt N must show what the narrator says in part N of the script."
+            "prompt N must show what the narrator says in part N of the script.\n"
+            "7. start each prompt with [CONTINUE] if it carries on the previous "
+            "shot's action in the same place and moment, or [CUT] if the story "
+            "moves to a new place, time or subject. The first prompt starts with [CUT]."
         )
         output_example = json.dumps([
-            "A young woman in a grey hoodie wakes in a dim apartment as a smoke "
+            "[CUT] A young woman in a grey hoodie wakes in a dim apartment as a smoke "
             "alarm flashes red, slow push-in, cinematic lighting.",
-            "The same young woman in a grey hoodie presses the back of her hand "
-            "against the apartment door, close-up, tense, cinematic lighting.",
+            "[CONTINUE] The same young woman in a grey hoodie presses the back of her "
+            "hand against the apartment door, close-up, tense, cinematic lighting.",
         ][:amount])
     elif match_script_order:
         goal = (

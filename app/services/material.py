@@ -3017,7 +3017,11 @@ def _download_videos_comfyui_on_demand(
         for search_term in search_terms:
             if total_duration >= audio_duration:
                 break
-            video_url = comfyui.generate_video(search_term, first_frame=first_frame)
+            continues, prompt = comfyui.split_shot(search_term)
+            if not continues:
+                # A story cut starts fresh, even if the clip before it failed.
+                first_frame = ""
+            video_url = comfyui.generate_video(prompt, first_frame=first_frame)
             if not video_url:
                 continue
             saved_video_path = _save_generated_video_with_retry(
@@ -3035,7 +3039,7 @@ def _download_videos_comfyui_on_demand(
             material_sources.append(_material_source_record(item, saved_video_path))
             total_duration += min(max_clip_duration, item.duration)
             if chain_frames:
-                # The next clip starts where this one ends, so cuts stay continuous.
+                # A next clip tagged [CONTINUE] starts where this one ends.
                 first_frame = comfyui.extract_last_frame(saved_video_path)
     finally:
         _persist_material_sources(task_id, material_sources)

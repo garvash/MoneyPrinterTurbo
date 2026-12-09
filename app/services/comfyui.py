@@ -27,6 +27,9 @@ PROMPT_PLACEHOLDER = "{{prompt}}"
 # Optional: a LoadImage node set to this chains each clip from the previous
 # clip's last frame. The first clip has no previous frame, so the node is dropped.
 FIRST_FRAME_PLACEHOLDER = "{{first_frame}}"
+# Scene prompts start with one of these: a cut starts fresh, a continue chains.
+CUT_TAG = "[CUT]"
+CONTINUE_TAG = "[CONTINUE]"
 POLL_INTERVAL_SECONDS = 3.0
 VIDEO_EXTENSIONS = (".mp4", ".webm", ".mov", ".mkv")
 
@@ -84,6 +87,18 @@ def _drop_first_frame_nodes(workflow: dict) -> dict:
         }}
         for node_id, node in workflow.items() if node_id not in dropped
     }
+
+
+def split_shot(prompt: str) -> tuple[bool, str]:
+    """Return (continues the previous shot, prompt without its tag).
+
+    Untagged prompts (keyword fallback) continue, as chaining did before tags.
+    """
+    text = prompt.strip()
+    for tag, continues in ((CUT_TAG, False), (CONTINUE_TAG, True)):
+        if text.upper().startswith(tag):
+            return continues, text[len(tag):].strip()
+    return True, text
 
 
 def uses_first_frame() -> bool:

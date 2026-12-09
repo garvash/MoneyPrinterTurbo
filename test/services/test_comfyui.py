@@ -190,6 +190,7 @@ def test_scene_prompt_mode_asks_for_described_shots_in_script_order(monkeypatch)
     assert prompts == ["A woman wakes to a smoke alarm, slow push-in.", "She touches the door."]
     assert "Scene Prompt Writer" in sent["prompt"]
     assert "same order as the script narration" in sent["prompt"]
+    assert "[CONTINUE]" in sent["prompt"] and "[CUT]" in sent["prompt"]
     assert "1-3 words" not in sent["prompt"]
     assert "Search terms stay untouched here." in sent["prompt"]
 
@@ -258,3 +259,15 @@ def test_material_loop_chains_each_clip_from_the_previous_last_frame(workflow_fi
             audio_duration=10.0, max_clip_duration=5,
         )
     assert [call.kwargs["first_frame"] for call in gen.call_args_list] == ["", f"{tmp_path}/1.mp4.png"]
+
+
+def test_material_loop_chains_only_continued_shots_and_strips_tags(workflow_file, tmp_path):
+    workflow_file.write_text(json.dumps(CHAINED_WORKFLOW), encoding="utf-8")
+    urls = ["http://u/1", "http://u/2", "http://u/3"]
+    with patch.object(material.comfyui, "generate_video", side_effect=urls) as gen,             patch.object(material, "_save_generated_video_with_retry", side_effect=lambda url, *_: f"{tmp_path}/{url[-1]}.mp4"),             patch.object(material.comfyui, "extract_last_frame", side_effect=lambda path: path + ".png"),             patch.object(material, "_get_downloaded_video_duration", return_value=5.0),             patch.object(material, "_persist_material_sources"):
+        material.download_videos(
+            task_id="t1", search_terms=["[CUT] wake", "[continue] door", "[CUT] street"],
+            source="comfyui", audio_duration=15.0, max_clip_duration=5,
+        )
+    assert [call.args[0] for call in gen.call_args_list] == ["wake", "door", "street"]
+    assert [call.kwargs["first_frame"] for call in gen.call_args_list] == ["", f"{tmp_path}/1.mp4.png", ""]

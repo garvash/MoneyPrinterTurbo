@@ -287,7 +287,9 @@ metaso_minimax_run_timeout = 1800
 # resource/comfyui/minimax_h3_t2v_api.json. To start each clip from the previous
 # clip's last frame, add a Load Image node whose image is the literal text
 # {{first_frame}} and wire it to your video node's first-frame input (the
-# example does this); the first clip runs without it.
+# example does this); the first clip runs without it. Only scenes the script
+# continues are chained: the scene prompts mark each one [CONTINUE] or [CUT],
+# and a cut starts fresh.
 comfyui_base_url = "http://127.0.0.1:8188"
 comfyui_workflow_path = ""
 # Seconds to wait for one clip before stopping the task.
