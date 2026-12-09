@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).parent.parent.parent
 WEBUI_MAIN = ROOT_DIR / "webui" / "Main.py"
-HELPERS = {"_restored_scene_prompts_state", "_pinned_scene_prompts"}
+HELPERS = {"_restored_scene_prompts_state", "_pinned_scene_prompts", "_draft_scene_prompts_state"}
 
 
 def _load_helpers():
@@ -38,3 +38,11 @@ def test_every_locale_translates_the_draft_strings():
         translation = json.loads(path.read_text(encoding="utf-8"))["Translation"]
         assert translation.get("Draft (placeholder cards)"), path.name
         assert translation.get("Draft Help"), path.name
+
+
+def test_a_finished_draft_pins_its_shots_for_the_next_generate():
+    draft_state = HELPERS_NS["_draft_scene_prompts_state"]
+    stored = draft_state({"script": "s", "params": {"video_script": "", "scene_prompts": ["[CUT] a"]}})
+    assert pinned(stored, "s") == ["[CUT] a"]
+    assert draft_state({}) is None
+    assert draft_state({"script": "s", "params": {"scene_prompts": None}}) is None

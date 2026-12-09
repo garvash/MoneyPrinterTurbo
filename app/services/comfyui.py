@@ -102,15 +102,24 @@ def split_shot(prompt: str) -> tuple[bool, str]:
 
 
 def _wrap(draw, text: str, font, width: int) -> list[str]:
-    # Wraps by character when a word has no spaces (CJK), by word otherwise.
+    # Breaks at spaces; a word too wide for a line (CJK runs, long compounds) breaks by character.
+    def fits(candidate: str) -> bool:
+        return draw.textlength(candidate, font=font) <= width
+
     lines, line = [], ""
-    for token in text.split(" ") if " " in text else list(text):
-        candidate = f"{line} {token}".strip() if " " in text else line + token
-        if line and draw.textlength(candidate, font=font) > width:
-            lines.append(line)
-            line = token
-        else:
+    for word in text.split():
+        candidate = f"{line} {word}" if line else word
+        if fits(candidate):
             line = candidate
+            continue
+        if line:
+            lines.append(line)
+        line = ""
+        for char in word:
+            if line and not fits(line + char):
+                lines.append(line)
+                line = ""
+            line += char
     return lines + [line] if line else lines
 
 

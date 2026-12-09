@@ -1587,6 +1587,16 @@ def _restored_scene_prompts_state(params):
     return {"script": params.get("video_script") or "", "prompts": prompts}
 
 
+def _draft_scene_prompts_state(script_data):
+    """The shots a submitted draft saved in its script.json, keyed by the script it rendered."""
+    params = script_data.get("params") if isinstance(script_data, dict) else None
+    if not isinstance(params, dict):
+        return None
+    return _restored_scene_prompts_state(
+        {"video_script": script_data.get("script"), "scene_prompts": params.get("scene_prompts")}
+    )
+
+
 def _pinned_scene_prompts(stored, video_script):
     # Shots written for another script would show the wrong story, so an edit drops them.
     if not stored or stored.get("script") != (video_script or ""):
@@ -9730,9 +9740,14 @@ def _render_generation_controls(
                 st.stop()
 
         if params.video_source == "comfyui":
-            params.scene_prompts = _pinned_scene_prompts(
-                st.session_state.get("restored_scene_prompts"), params.video_script
-            )
+            stored_shots = st.session_state.get("restored_scene_prompts")
+            last_draft = st.session_state.get("last_comfyui_draft_task")
+            if stored_shots is None and last_draft:
+                # Unticking Draft and generating again renders the shots the draft showed.
+                stored_shots = _draft_scene_prompts_state(
+                    _safe_load_task_script(os.path.join(utils.task_dir(), last_draft))
+                )
+            params.scene_prompts = _pinned_scene_prompts(stored_shots, params.video_script)
         if params.video_source == "comfyui" and not params.draft and not comfyui.is_enabled(
             config.snapshot_config_with_pending(config.app)
         ):
@@ -9981,6 +9996,10 @@ def _render_generation_controls(
             _add_active_generation_task(task_id, subject=params.video_subject)
         st.session_state["current_generation_task_id"] = task_id
         st.query_params["generation_task"] = task_id
+        if params.video_source == "comfyui" and params.draft:
+            # The newest draft's shots now win over an older restored task's.
+            st.session_state["last_comfyui_draft_task"] = task_id
+            st.session_state["restored_scene_prompts"] = None
         logger.info(f"WebUI generation task submitted: task_id={task_id}")
         if webui_task.is_generation_active(task_id):
             st.rerun()

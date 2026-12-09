@@ -376,3 +376,18 @@ def test_only_a_draft_runs_without_a_comfyui_workflow(draft, failed_stage):
         task_service.start("t", params, stop_at="materials")
     assert fail.call_args.args[1] == failed_stage
     assert script.called is draft
+
+
+@pytest.mark.parametrize("text", [
+    "镜头一 一个年轻女孩在清晨的公寓里醒来阳光透过窗帘照在她的脸上远处是城市的天际线和高楼",
+    "a " + "supercalifragilistic-" * 6 + " word",
+    "she opens the door " * 20,
+])
+def test_wrapped_card_lines_fit_inside_the_text_width(text):
+    from PIL import Image, ImageDraw, ImageFont
+
+    draw = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    font = ImageFont.truetype(_font(), 45)
+    lines = comfyui._wrap(draw, text, font, 900)
+    assert all(draw.textlength(line, font=font) <= 900 for line in lines)
+    assert "".join(lines).replace(" ", "") == text.replace(" ", "")
