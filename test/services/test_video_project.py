@@ -28,7 +28,7 @@ from app.services.video_project import (
 HANGING_COMMAND = [sys.executable, "-c", "import time; time.sleep(60)"]
 
 
-def _media(arguments):
+def _media(arguments, cwd=None):
     subprocess.run(
         [
             "ffmpeg",
@@ -42,6 +42,7 @@ def _media(arguments):
             *arguments,
         ],
         check=True,
+        cwd=cwd,
     )
 
 
@@ -670,7 +671,9 @@ def test_dash_external_segments_cannot_escape_source_snapshot(native):
                 "-f",
                 "dash",
                 str(dash),
-            ]
+            ],
+            # ffmpeg writes DASH segments relative to its working directory.
+            cwd=root,
         )
 
     segments("red")
