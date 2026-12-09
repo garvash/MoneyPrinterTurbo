@@ -123,6 +123,7 @@ def test_task_sends_script_scene_prompts_not_keywords_to_comfyui():
     with (
         patch.object(llm, "generate_terms", return_value=scenes) as generate_terms,
         patch.object(task_service.material, "download_videos", return_value=["a.mp4"]) as download,
+        patch.object(task_service, "save_script_data"),
         patch.object(sm.state, "update_task"),
     ):
         result = task_service.get_video_materials(
@@ -271,3 +272,43 @@ def test_material_loop_chains_only_continued_shots_and_strips_tags(workflow_file
         )
     assert [call.args[0] for call in gen.call_args_list] == ["wake", "door", "street"]
     assert [call.kwargs["first_frame"] for call in gen.call_args_list] == ["", f"{tmp_path}/1.mp4.png", ""]
+
+
+def _comfyui_task(scene_prompts=None, generated=(), **extra):
+    from app.models.schema import VideoParams
+    from app.services import llm, state as sm
+    from app.services import task as task_service
+
+    params = VideoParams(
+        video_subject="fire safety", video_source="comfyui", video_clip_duration=5,
+        scene_prompts=scene_prompts, **extra,
+    )
+    with (
+        patch.object(llm, "generate_terms", return_value=list(generated)) as generate_terms,
+        patch.object(task_service.material, "download_videos", return_value=["v.mp4"]) as download,
+        patch.object(task_service, "save_script_data") as save,
+        patch.object(sm.state, "update_task"),
+    ):
+        task_service.get_video_materials(
+            "t", params, ["kw"], audio_duration=10, video_script="Smoke rises..."
+        )
+    return params, generate_terms, download, save
+
+
+def test_task_reuses_pinned_scene_prompts_without_asking_the_llm():
+    _, generate_terms, download, _ = _comfyui_task(["[CUT] a", " [CONTINUE] b "])
+    assert generate_terms.call_count == 0
+    assert download.call_args.kwargs["search_terms"] == ["[CUT] a", "[CONTINUE] b"]
+
+
+def test_task_saves_generated_scene_prompts_for_regenerate():
+    params, _, _, save = _comfyui_task(generated=["[CUT] a"])
+    assert params.scene_prompts == ["[CUT] a"]
+    script, terms, saved = save.call_args.args[1:]
+    assert (script, terms, saved.scene_prompts) == ("Smoke rises...", ["kw"], ["[CUT] a"])
+
+
+def test_blank_pinned_scene_prompts_are_regenerated():
+    _, generate_terms, download, _ = _comfyui_task(["", "  "], generated=["[CUT] a"])
+    assert generate_terms.call_count == 1
+    assert download.call_args.kwargs["search_terms"] == ["[CUT] a"]

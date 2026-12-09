@@ -924,7 +924,11 @@ def get_video_materials(
             return None
     else:
         logger.info(f"\n\n## downloading videos from {params.video_source}")
-        if params.video_source == "comfyui" and video_script:
+        pinned_prompts = [p.strip() for p in params.scene_prompts or [] if p.strip()]
+        if params.video_source == "comfyui" and pinned_prompts:
+            # A rerun of a draft renders exactly the shots the draft showed.
+            video_terms = pinned_prompts
+        elif params.video_source == "comfyui" and video_script:
             # One described shot per clip-length of narration, in script order,
             # so generated clips tell the script's story instead of looping keywords.
             scene_count = max(
@@ -937,6 +941,9 @@ def get_video_materials(
                 scene_prompts=True,
             )
             if scene_prompts:
+                # Saved with the task so "Regenerate Task" reuses these shots.
+                params.scene_prompts = scene_prompts
+                save_script_data(task_id, video_script, video_terms, params)
                 video_terms = scene_prompts
             else:
                 logger.warning("scene prompt generation failed; sending search terms to ComfyUI")

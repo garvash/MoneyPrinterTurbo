@@ -118,6 +118,10 @@ class VideoParams(BaseModel):
     video_subject: str
     video_script: str = ""  # Script used to generate the video
     video_terms: Optional[str | List[str]] = None  # Keywords used to generate the video
+    # ComfyUI: [CUT]/[CONTINUE]-tagged shot prompts; set, they replace LLM prompt writing.
+    scene_prompts: Optional[List[str]] = None
+    # ComfyUI: render a placeholder card per shot instead of calling ComfyUI.
+    draft: bool = False
     video_aspect: Optional[VideoAspect] = VideoAspect.portrait
     video_fit_mode: VideoFitMode = VideoFitMode.cover
     image_motion: ImageMotion = ImageMotion.zoom
