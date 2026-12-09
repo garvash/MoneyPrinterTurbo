@@ -3047,6 +3047,37 @@ def _download_videos_comfyui_on_demand(
     return video_paths
 
 
+def render_comfyui_draft(
+    *,
+    task_id: str,
+    prompts: List[str],
+    video_aspect: VideoAspect,
+    clip_duration: int,
+    audio_duration: float,
+    font_path: str,
+) -> List[str]:
+    """Render one placeholder card clip per shot, as long as a ComfyUI clip would be.
+
+    Cards stop once the narration is covered, the same rule as the ComfyUI loop,
+    so the draft's pacing and drift match the full render.
+    """
+    shot_count = min(len(prompts), max(1, math.ceil(audio_duration / max(1, clip_duration))))
+    card_dir = os.path.join(utils.task_dir(task_id), "draft_cards")
+    os.makedirs(card_dir, exist_ok=True)
+    size = VideoAspect(video_aspect).to_resolution()
+    paths = []
+    for index, prompt in enumerate(prompts[:shot_count], start=1):
+        card = comfyui.draft_card(
+            os.path.join(card_dir, f"shot-{index:03d}.png"),
+            index=index, total=shot_count, prompt=prompt, size=size, font_path=font_path,
+        )
+        paths.append(
+            video.render_image_zoom_video(card, clip_duration, image_motion=ImageMotion.static)
+        )
+    logger.success(f"rendered {len(paths)} comfyui draft cards")
+    return paths
+
+
 def _download_videos_seedance_on_demand(
     *,
     task_id: str,

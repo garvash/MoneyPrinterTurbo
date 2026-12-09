@@ -312,3 +312,67 @@ def test_blank_pinned_scene_prompts_are_regenerated():
     _, generate_terms, download, _ = _comfyui_task(["", "  "], generated=["[CUT] a"])
     assert generate_terms.call_count == 1
     assert download.call_args.kwargs["search_terms"] == ["[CUT] a"]
+
+
+def _font():
+    import os
+    from app.utils import utils
+    return os.path.join(utils.font_dir(), "STHeitiMedium.ttc")
+
+
+def test_draft_card_marks_cuts_and_continues_differently(tmp_path):
+    from PIL import Image
+
+    cut = comfyui.draft_card(
+        str(tmp_path / "c.png"), index=1, total=2,
+        prompt="[CUT] 一个女孩醒来 " + "long text " * 80, size=(1080, 1920), font_path=_font(),
+    )
+    cont = comfyui.draft_card(
+        str(tmp_path / "n.png"), index=2, total=2,
+        prompt="she opens the door", size=(1080, 1920), font_path=_font(),
+    )
+    assert Image.open(cut).size == (1080, 1920)
+    assert Image.open(cut).getpixel((5, 5)) != Image.open(cont).getpixel((5, 5))
+
+
+def test_draft_renders_cards_until_narration_is_covered_without_comfyui(tmp_path):
+    from app.models.schema import ImageMotion, VideoAspect
+
+    with patch.object(material.comfyui, "generate_video") as generate_video, \
+            patch.object(material.video, "render_image_zoom_video", side_effect=lambda p, *_, **__: p + ".mp4") as render, \
+            patch.object(material.utils, "task_dir", return_value=str(tmp_path)):
+        paths = material.render_comfyui_draft(
+            task_id="t1", prompts=["[CUT] a", "[CONTINUE] b", "[CUT] c"],
+            video_aspect=VideoAspect.portrait, clip_duration=5, audio_duration=8,
+            font_path=_font(),
+        )
+    assert len(paths) == 2
+    assert generate_video.call_count == 0
+    assert render.call_args.args[1] == 5
+    assert render.call_args.kwargs["image_motion"] == ImageMotion.static
+
+
+def test_task_draft_skips_comfyui_and_uses_the_cards():
+    from app.services import task as task_service
+
+    with patch.object(task_service.material, "render_comfyui_draft", return_value=["card.mp4"]) as draft, \
+            patch.object(config, "app", {}):  # no ComfyUI workflow configured
+        params, _, download, _ = _comfyui_task(["[CUT] a"], draft=True)
+    assert download.call_count == 0
+    assert draft.call_args.kwargs["prompts"] == ["[CUT] a"]
+    assert draft.call_args.kwargs["clip_duration"] == 5
+    assert draft.call_args.kwargs["audio_duration"] == 10
+
+
+@pytest.mark.parametrize("draft, failed_stage", [(True, "script"), (False, "preflight")])
+def test_only_a_draft_runs_without_a_comfyui_workflow(draft, failed_stage):
+    from app.models.schema import VideoParams
+    from app.services import task as task_service
+
+    config.app["comfyui_workflow_path"] = ""
+    params = VideoParams(video_subject="fire", video_source="comfyui", draft=draft)
+    with patch.object(task_service, "generate_script", return_value="") as script, \
+            patch.object(task_service, "_mark_task_failed", return_value=None) as fail:
+        task_service.start("t", params, stop_at="materials")
+    assert fail.call_args.args[1] == failed_stage
+    assert script.called is draft

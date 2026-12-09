@@ -101,6 +101,46 @@ def split_shot(prompt: str) -> tuple[bool, str]:
     return True, text
 
 
+def _wrap(draw, text: str, font, width: int) -> list[str]:
+    # Wraps by character when a word has no spaces (CJK), by word otherwise.
+    lines, line = [], ""
+    for token in text.split(" ") if " " in text else list(text):
+        candidate = f"{line} {token}".strip() if " " in text else line + token
+        if line and draw.textlength(candidate, font=font) > width:
+            lines.append(line)
+            line = token
+        else:
+            line = candidate
+    return lines + [line] if line else lines
+
+
+def draft_card(
+    path: str, *, index: int, total: int, prompt: str, size: tuple[int, int], font_path: str
+) -> str:
+    """Draw a placeholder card for one shot of a draft render; returns ``path``."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    continues, text = split_shot(prompt)
+    width, height = size
+    image = Image.new("RGB", size, (24, 40, 64) if continues else (88, 28, 36))
+    draw = ImageDraw.Draw(image)
+    margin = width // 12
+    header_font = ImageFont.truetype(font_path, width // 14)
+    body_font = ImageFont.truetype(font_path, width // 24)
+    header = f"Shot {index}/{total} · {'CONTINUE' if continues else 'CUT'}"
+    draw.text((margin, margin), header, font=header_font, fill=(255, 255, 255))
+    line_height = int(body_font.size * 1.4)
+    y = margin + header_font.size * 2
+    for line in _wrap(draw, text, body_font, width - 2 * margin):
+        if y + line_height > height - margin:
+            draw.text((margin, y), "…", font=body_font, fill=(220, 220, 220))
+            break
+        draw.text((margin, y), line, font=body_font, fill=(220, 220, 220))
+        y += line_height
+    image.save(path)
+    return path
+
+
 def uses_first_frame() -> bool:
     path = str(config.app.get("comfyui_workflow_path", "") or "").strip()
     try:

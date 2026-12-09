@@ -947,6 +947,22 @@ def get_video_materials(
                 video_terms = scene_prompts
             else:
                 logger.warning("scene prompt generation failed; sending search terms to ComfyUI")
+        if params.video_source == "comfyui" and params.draft:
+            # Placeholder cards check story and pacing in seconds, without ComfyUI.
+            try:
+                return material.render_comfyui_draft(
+                    task_id=task_id,
+                    prompts=video_terms,
+                    video_aspect=params.video_aspect,
+                    clip_duration=params.video_clip_duration,
+                    audio_duration=audio_duration * params.video_count,
+                    font_path=file_security.resolve_path_within_directory(
+                        utils.font_dir(), params.font_name or "STHeitiMedium.ttc"
+                    ),
+                )
+            except Exception as exc:
+                _mark_task_failed(task_id, "materials", f"draft render failed: {exc}")
+                return None
         generation_options = (
             {"jalapeno_video_endpoint": jalapeno_video_endpoint}
             if params.video_source == "jalapeno" and jalapeno_video_endpoint is not None
@@ -1878,6 +1894,7 @@ def _run_pipeline(
     if (
         stop_at in {"materials", "video"}
         and params.video_source == "comfyui"
+        and not params.draft  # a draft draws cards and never calls ComfyUI
         and not comfyui.is_enabled(config.snapshot_config_with_pending(config.app))
     ):
         return _mark_task_failed(
