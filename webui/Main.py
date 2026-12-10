@@ -62,6 +62,7 @@ from app.services import (
     jalapeno_video,
     modelflare_video,
     ofox,
+    storyboard,
     subtitle,
     useapi,
     video,
@@ -929,6 +930,15 @@ def _get_unmet_restore_upload_requirements(
     return unmet
 
 
+def _queue_storyboard(task_id):
+    # Like a restore, the dialog opens from the main page, not inside the task list fragment.
+    st.session_state["storyboard_task_id"] = task_id
+    st.session_state["task_manager_popover_nonce"] = (
+        st.session_state.get("task_manager_popover_nonce", 0) + 1
+    )
+    st.rerun(scope="app")
+
+
 def _queue_task_restore(task_id):
     # 任务列表运行在 fragment 中，不能直接修改已经创建的主表单控件状态。
     # 这里只记录候选任务并触发整页 rerun，确认和参数恢复由主页面统一处理。
@@ -1345,7 +1355,7 @@ def _render_task_table(filtered_tasks, key_prefix):
                 key=f"task_row_{key_prefix}_{safe_task_key}", border=True
             ):
                 row_cols = st.columns(
-                    [1.1, 1.7, 3.0, 0.8, 1.6],
+                    [1.1, 1.7, 3.0, 0.8, 2.0],
                     vertical_alignment="center",
                 )
                 row_cols[0].write(_task_state_label(task["state"], has_video))
@@ -1354,10 +1364,24 @@ def _render_task_table(filtered_tasks, key_prefix):
                 row_cols[3].write(f"{task['progress']}%")
 
                 action_cols = row_cols[4].columns(
-                    4,
+                    5,
                     vertical_alignment="center",
                     gap="small",
                 )
+
+                with action_cols[4]:
+                    if has_restore_data and storyboard.has_storyboard(
+                        _safe_load_task_script(task["task_path"])
+                    ):
+                        storyboard_label = tr("Storyboard")
+                        if st.button(
+                            storyboard_label,
+                            key=f"storyboard_task_{key_prefix}_{task_id}",
+                            use_container_width=True,
+                            icon=":material/movie_edit:",
+                            help=storyboard_label,
+                        ):
+                            _queue_storyboard(task_id)
                 with action_cols[0]:
                     play_label = tr("Play")
                     if st.button(
@@ -1587,7 +1611,12 @@ def _restored_scene_prompts_state(params):
     prompts = [str(p) for p in params.get("scene_prompts") or [] if str(p).strip()]
     if not prompts:
         return None
-    return {"script": params.get("video_script") or "", "prompts": prompts}
+    return {
+        "script": params.get("video_script") or "",
+        "prompts": prompts,
+        # A continuous story's shots come with the plan they were composed from.
+        "plan": params.get("story_plan"),
+    }
 
 
 def _draft_scene_prompts_state(script_data):
@@ -1596,7 +1625,8 @@ def _draft_scene_prompts_state(script_data):
     if not isinstance(params, dict):
         return None
     return _restored_scene_prompts_state(
-        {"video_script": script_data.get("script"), "scene_prompts": params.get("scene_prompts")}
+        {"video_script": script_data.get("script"), "scene_prompts": params.get("scene_prompts"),
+         "story_plan": params.get("story_plan")}
     )
 
 
@@ -1624,6 +1654,7 @@ def _apply_restored_params(params):
     st.session_state["video_script"] = params.get("video_script") or ""
     st.session_state["video_terms"] = str(video_terms)
     st.session_state["comfyui_draft_checkbox"] = bool(params.get("draft", False))
+    st.session_state["comfyui_continuous_checkbox"] = params.get("story_mode") == "continuous"
     st.session_state["restored_scene_prompts"] = _restored_scene_prompts_state(params)
     _set_stable_widget_value(
         "script_language_select", params.get("video_language") or ""
@@ -1757,6 +1788,75 @@ def _apply_restored_params(params):
     )
 
     return True
+
+
+def _dismiss_storyboard_dialog():
+    st.session_state.pop("storyboard_task_id", None)
+
+
+@st.dialog(tr("Storyboard"), width="large", on_dismiss=_dismiss_storyboard_dialog)
+def _render_storyboard_dialog(task_id):
+    _render_storyboard(task_id)
+
+
+@st.fragment(run_every=2)
+def _render_storyboard(task_id):
+    """Shots of a continuous story with Redo, Redo from here and Rebuild; refreshes while busy."""
+    board = storyboard.load(task_id)
+    if board is None:
+        st.info(tr("Task Restore Failed"))
+        return
+    busy = webui_task.is_generation_active(task_id)
+    if busy:
+        st.info(tr("Storyboard Busy"))
+    task_state = sm.state.get_task(task_id) or {}
+    if task_state.get("state") == const.TASK_STATE_FAILED and task_state.get("error"):
+        st.error(task_state["error"])
+    can_pin = comfyui.uses_last_frame()
+    shots = board["plan"]["shots"]
+    for index, (shot, prompt, clip) in enumerate(zip(shots, board["prompts"], board["clips"])):
+        if index == 0 or shots[index - 1]["take"] != shot["take"]:
+            st.markdown(f"**{tr('Storyboard Motion Line')}**")
+            st.caption(board["plan"]["motions"][shot["take"]])
+        tag = comfyui.CONTINUE_TAG if prompt.startswith(comfyui.CONTINUE_TAG) else comfyui.CUT_TAG
+        with st.container(border=True):
+            st.caption(f"{index + 1} / {len(shots)}  {tag}")
+            video_col, text_col = st.columns([1, 2])
+            if clip and os.path.isfile(clip):
+                video_col.video(clip)
+            else:
+                video_col.info(tr("Storyboard Shot Missing"))
+            event = text_col.text_area(
+                tr("Storyboard Save Event"), value=shot["event"],
+                key=f"storyboard_event_{task_id}_{index}", label_visibility="collapsed",
+            )
+            save_col, redo_col, from_col = text_col.columns(3)
+            if save_col.button(tr("Storyboard Save Event"), key=f"storyboard_save_{task_id}_{index}",
+                               disabled=busy or event.strip() == shot["event"]):
+                try:
+                    storyboard.set_event(task_id, index, event)
+                    st.rerun(scope="fragment")
+                except storyboard.StoryboardError as exc:
+                    st.error(str(exc))
+            redo_help = None if can_pin else tr("Storyboard Needs Last Frame")
+            if redo_col.button(tr("Storyboard Redo"), key=f"storyboard_redo_{task_id}_{index}",
+                               disabled=busy or not can_pin or not clip, help=redo_help):
+                _submit_storyboard_job(task_id, "redo", index)
+            if from_col.button(tr("Storyboard Redo From Here"), key=f"storyboard_from_{task_id}_{index}",
+                               disabled=busy):
+                _submit_storyboard_job(task_id, "redo_from", index)
+    if st.button(tr("Storyboard Rebuild"), key=f"storyboard_rebuild_{task_id}", type="primary",
+                 disabled=busy, use_container_width=True):
+        _submit_storyboard_job(task_id, "rebuild")
+
+
+def _submit_storyboard_job(task_id, action, index=None):
+    try:
+        webui_task.submit_storyboard_job(task_id, action, index)
+    except storyboard.StoryboardError as exc:
+        st.error(str(exc))
+        return
+    st.rerun(scope="fragment")
 
 
 def _dismiss_task_restore_dialog():
@@ -6553,6 +6653,11 @@ def _render_video_settings(panel, params):
                     key="comfyui_draft_checkbox",
                     help=tr("Draft Help"),
                 )
+                params.story_mode = "continuous" if st.checkbox(
+                    tr("Continuous Story"),
+                    key="comfyui_continuous_checkbox",
+                    help=tr("Continuous Story Help"),
+                ) else "montage"
 
             # MiniMax H3 的远端时长范围是 4～15 秒。选择秘塔时使用完整能力
             # 范围，既避免 2/3 秒被按 4 秒计费，也让 WebUI 与 CLI、服务层一致。
@@ -9830,6 +9935,7 @@ def _render_generation_controls(
                     _safe_load_task_script(os.path.join(utils.task_dir(), last_draft))
                 )
             params.scene_prompts = _pinned_scene_prompts(stored_shots, params.video_script)
+            params.story_plan = stored_shots.get("plan") if params.scene_prompts else None
         if params.video_source == "comfyui" and not params.draft and not comfyui.is_enabled(
             config.snapshot_config_with_pending(config.app)
         ):
@@ -10106,6 +10212,9 @@ def _render_application():
     restore_candidate_id = st.session_state.get("task_restore_candidate_id")
     if restore_candidate_id:
         _render_task_restore_dialog(restore_candidate_id)
+    storyboard_task_id = st.session_state.get("storyboard_task_id")
+    if storyboard_task_id and not restore_candidate_id:
+        _render_storyboard_dialog(storyboard_task_id)
     restore_succeeded = st.session_state.pop("task_restore_succeeded", False)
     if restore_applied or restore_succeeded:
         st.success(tr("Task Configuration Loaded"))

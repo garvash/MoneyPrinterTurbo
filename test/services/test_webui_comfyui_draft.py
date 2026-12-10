@@ -46,3 +46,26 @@ def test_a_finished_draft_pins_its_shots_for_the_next_generate():
     assert pinned(stored, "s") == ["[CUT] a"]
     assert draft_state({}) is None
     assert draft_state({"script": "s", "params": {"scene_prompts": None}}) is None
+
+
+STORYBOARD_KEYS = (
+    "Continuous Story", "Continuous Story Help", "Storyboard", "Storyboard Motion Line",
+    "Storyboard Redo", "Storyboard Redo From Here", "Storyboard Rebuild",
+    "Storyboard Save Event", "Storyboard Shot Missing", "Storyboard Needs Last Frame",
+    "Storyboard Busy",
+)
+
+
+def test_every_locale_translates_the_storyboard_strings():
+    for path in (ROOT_DIR / "webui" / "i18n").glob("*.json"):
+        translation = json.loads(path.read_text(encoding="utf-8"))["Translation"]
+        for key in STORYBOARD_KEYS:
+            assert translation.get(key), f"{path.name}: {key}"
+
+
+def test_restored_state_carries_the_story_plan():
+    plan = {"motions": ["M"], "shots": [{"take": 0, "event": "a"}]}
+    stored = restored_state({"video_script": "s", "scene_prompts": ["[CUT] a"], "story_plan": plan})
+    assert stored["plan"] == plan
+    assert pinned(stored, "s") == ["[CUT] a"]
+    assert restored_state({"video_script": "s", "scene_prompts": ["[CUT] a"]})["plan"] is None

@@ -249,3 +249,12 @@ def test_rebuild_without_narration_is_refused(task):
     (task / "audio.mp3").unlink()
     with pytest.raises(storyboard.StoryboardError):
         storyboard.rebuild("t1")
+
+
+def test_has_storyboard_reads_a_loaded_script():
+    params = {"video_source": "comfyui", "story_mode": "continuous", "story_plan": ACTION_PLAN}
+    assert storyboard.has_storyboard({"params": params, "shot_clips": ["a.mp4"]})
+    assert not storyboard.has_storyboard({"params": params})
+    assert not storyboard.has_storyboard({"params": {**params, "draft": True}, "shot_clips": []})
+    assert not storyboard.has_storyboard({"params": {**params, "story_mode": "montage"}, "shot_clips": []})
+    assert not storyboard.has_storyboard(None)

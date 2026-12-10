@@ -52,21 +52,27 @@ def _read(task_id: str) -> dict | None:
     return payload if isinstance(payload, dict) else None
 
 
+def has_storyboard(script_data: dict | None) -> bool:
+    """Whether a loaded script.json is a rendered continuous ComfyUI story."""
+    raw = (script_data or {}).get("params") if isinstance(script_data, dict) else None
+    if not isinstance(raw, dict) or not isinstance(script_data.get("shot_clips"), list):
+        return False
+    plan = raw.get("story_plan")
+    return (raw.get("video_source") == "comfyui" and raw.get("story_mode") == "continuous"
+            and not raw.get("draft") and isinstance(plan, dict) and bool(plan.get("shots")))
+
+
 def load(task_id: str) -> dict | None:
     """The task's storyboard, or None unless it is a rendered continuous ComfyUI story."""
     payload = _read(task_id)
-    raw = (payload or {}).get("params")
-    clips = (payload or {}).get("shot_clips")
-    if not isinstance(raw, dict) or not isinstance(clips, list):
+    if not has_storyboard(payload):
         return None
+    clips = payload["shot_clips"]
     try:
-        params = VideoParams(**raw)
+        params = VideoParams(**payload["params"])
     except ValueError:
         return None
     plan = params.story_plan
-    if (params.video_source != "comfyui" or params.story_mode != "continuous"
-            or params.draft or not plan or not plan.get("shots")):
-        return None
     folder = utils.task_dir(task_id)
     return {
         "plan": plan,
