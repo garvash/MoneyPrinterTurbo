@@ -1323,6 +1323,91 @@ def generate_terms(
     return search_terms
 
 
+def _normalize_story_plan(answer, amount: int) -> dict:
+    takes = answer.get("takes") if isinstance(answer, dict) else None
+    motions, shots = [], []
+    for take in takes if isinstance(takes, list) else []:
+        if not isinstance(take, dict):
+            continue
+        motion = str(take.get("motion") or "").strip()
+        events = [
+            str(event).strip() for event in take.get("events") or []
+            if isinstance(event, str) and event.strip()
+        ][:amount - len(shots)]
+        if not motion or not events:
+            continue
+        shots.extend({"take": len(motions), "event": event} for event in events)
+        motions.append(motion)
+        if len(shots) >= amount:
+            break
+    return {"motions": motions, "shots": shots} if shots else {}
+
+
+def generate_story_plan(video_subject: str, video_script: str, amount: int) -> dict:
+    """Plan a continuous story for the ComfyUI source: a motion line per take and
+    an event per shot, as ``{"motions": [str], "shots": [{"take", "event"}]}``.
+
+    Returns {} when the model gives no usable plan, so the caller can fall back.
+    """
+    prompt = f"""
+# Role: Continuous-Story Shot Planner
+
+## Goal
+Plan a continuous video for the script below: one subject in unbroken motion while
+the world happens around it. Write exactly {amount} events, one per consecutive
+part of the narration, grouped into takes.
+
+## Rules
+1. Use one take unless the narration moves to a new place or time; then start a
+   new take with its own motion line.
+2. Each take's motion line names the subject in constant motion that never stops:
+   nothing stops it and nobody helps it. It names the camera: low, on a dolly
+   moving with the subject ahead of it, looking back at it, with the background
+   streaming past. Then the setting and lighting, in the same words for the whole
+   take. At most 50 words.
+3. Each event is what happens around the subject in its part of the narration,
+   cleared without the subject stopping. At most 30 words and no camera words.
+4. The finale, where the subject's journey ends, is the event of the last shot,
+   which sits under the narration's last sentence.
+5. Write in English only. No on-screen text, captions or logos.
+6. Reply with JSON only, no prose.
+
+## Output Example
+{json.dumps({"takes": [{"motion": "A small paper boat flows steadily downstream toward the camera without ever stopping; low camera just above the water on a dolly moving downstream ahead of it, looking back at its bow, the curb and puddles streaming past; rain-soaked city gutter at night, moody streetlight reflections.", "events": ["A soggy leaf drifts into its path and is pushed aside by the bow."]}]})}
+
+## Context
+### Video Subject
+{video_subject}
+
+### Video Script
+{video_script}
+""".strip()
+
+    response = ""
+    for attempt in range(_max_retries):
+        answer = None
+        try:
+            with _json_answer():
+                response = _generate_response(prompt)
+            if response.startswith("Error: "):
+                logger.error(f"failed to plan the story: {response}")
+                return {}
+            answer = json.loads(_strip_code_fence(response))
+        except Exception as e:
+            logger.warning(f"failed to plan the story: {e}")
+            try:
+                answer = _extract_embedded_json(response, "{")
+            except ValueError:
+                pass
+        plan = _normalize_story_plan(answer, amount)
+        if plan:
+            logger.success(f"story plan: {plan}")
+            return plan
+        if attempt < _max_retries - 1:
+            logger.warning(f"story plan unusable, trying again... {attempt + 1}")
+    return {}
+
+
 # =============================================================================
 # Social publishing metadata
 #
