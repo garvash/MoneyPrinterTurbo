@@ -6,7 +6,13 @@ one event happening around the moving subject. The first shot of a take is a
 cut; the rest continue from the previous clip's last frame.
 """
 
+import copy
+import json
+import os
+
+from app.models.schema import VideoConcatMode, VideoParams
 from app.services import comfyui
+from app.utils import utils
 
 NO_MUSIC = "Ambient sound only, no music."
 
@@ -29,3 +35,181 @@ def take_end(plan: dict, index: int) -> int:
     while end < len(shots) and shots[end]["take"] == shots[index]["take"]:
         end += 1
     return end
+
+
+class StoryboardError(ValueError):
+    """A storyboard action was refused; the message is for the user."""
+
+
+def _read(task_id: str) -> dict | None:
+    from app.services import task_artifacts
+
+    try:
+        with open(task_artifacts._script_file(task_id), encoding="utf-8") as file:
+            payload = json.load(file)
+    except (OSError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def load(task_id: str) -> dict | None:
+    """The task's storyboard, or None unless it is a rendered continuous ComfyUI story."""
+    payload = _read(task_id)
+    raw = (payload or {}).get("params")
+    clips = (payload or {}).get("shot_clips")
+    if not isinstance(raw, dict) or not isinstance(clips, list):
+        return None
+    try:
+        params = VideoParams(**raw)
+    except ValueError:
+        return None
+    plan = params.story_plan
+    if (params.video_source != "comfyui" or params.story_mode != "continuous"
+            or params.draft or not plan or not plan.get("shots")):
+        return None
+    folder = utils.task_dir(task_id)
+    return {
+        "plan": plan,
+        "prompts": compose_prompts(plan),
+        "clips": [
+            os.path.join(folder, clips[i]) if i < len(clips) and clips[i] else ""
+            for i in range(len(plan["shots"]))
+        ],
+        "params": params,
+    }
+
+
+def _require(task_id: str) -> dict:
+    board = load(task_id)
+    if board is None:
+        raise StoryboardError("this task has no storyboard")
+    return board
+
+
+def _write(task_id: str, **changes) -> None:
+    """Update script.json: ``params`` entries are merged into the saved params."""
+    from app.services import task_artifacts
+
+    with task_artifacts._script_lock(task_id):
+        payload = _read(task_id) or {}
+        payload.setdefault("params", {}).update(changes.pop("params", {}))
+        payload.update(changes)
+        task_artifacts._write_json_atomic(task_artifacts._script_file(task_id), payload)
+
+
+def set_event(task_id: str, index: int, event: str) -> None:
+    event = (event or "").strip()
+    if not event:
+        raise StoryboardError("a shot's event cannot be empty")
+    plan = copy.deepcopy(_require(task_id)["plan"])
+    plan["shots"][index]["event"] = event
+    _write(task_id, params={"story_plan": plan, "scene_prompts": compose_prompts(plan)})
+
+
+def _last_frame(clip: str) -> str:
+    frame = f"{os.path.splitext(clip)[0]}.last.png"
+    return frame if os.path.isfile(frame) else comfyui.extract_last_frame(clip)
+
+
+def _first_frame(board: dict, index: int) -> str:
+    """The previous clip's last frame if this shot continues it, else ""."""
+    shots = board["plan"]["shots"]
+    if index == 0 or shots[index - 1]["take"] != shots[index]["take"]:
+        return ""
+    previous = board["clips"][index - 1]
+    return _last_frame(previous) if previous else ""
+
+
+def _render(task_id: str, board: dict, index: int, *, first_frame: str, last_frame: str = "") -> str:
+    from app.services import material
+
+    _, prompt = comfyui.split_shot(board["prompts"][index])
+    url = comfyui.generate_video(prompt, first_frame=first_frame, last_frame=last_frame)
+    path = material._save_generated_video_with_retry(url, utils.task_dir(task_id), "comfyui") if url else ""
+    if not path:
+        raise StoryboardError(f"ComfyUI could not render shot {index + 1}")
+    comfyui.extract_last_frame(path)
+    clips = [os.path.basename(clip) for clip in board["clips"]]
+    clips[index] = os.path.basename(path)
+    while clips and not clips[-1]:
+        clips.pop()
+    _write(task_id, shot_clips=clips)
+    board["clips"][index] = path
+    return path
+
+
+def redo_shot(task_id: str, index: int) -> str:
+    """Render the shot again between its fixed first and last frames, so later clips still join."""
+    board = _require(task_id)
+    clip = board["clips"][index]
+    if not clip:
+        raise StoryboardError(f"shot {index + 1} has no clip to redo; use Redo from here")
+    if not comfyui.uses_last_frame():
+        raise StoryboardError(
+            f"the ComfyUI workflow has no {comfyui.LAST_FRAME_PLACEHOLDER} node, "
+            "so a clip cannot be redone with its ending kept; use Redo from here"
+        )
+    end = _last_frame(clip)
+    if not end:
+        raise StoryboardError(f"cannot read the last frame of shot {index + 1}")
+    return _render(task_id, board, index, first_frame=_first_frame(board, index), last_frame=end)
+
+
+def redo_from(task_id: str, index: int) -> list[str]:
+    """Render this shot and every later shot of its take, chained as in a full render."""
+    board = _require(task_id)
+    return [
+        _render(task_id, board, i, first_frame=_first_frame(board, i))
+        for i in range(index, take_end(board["plan"], index))
+    ]
+
+
+def rebuild(task_id: str) -> str:
+    """Reassemble the final video from the current clips, narration, subtitles and music."""
+    from app.models import const
+    from app.services import state as sm, task
+
+    board = _require(task_id)
+    folder = utils.task_dir(task_id)
+    audio = os.path.join(folder, "audio.mp3")
+    if not os.path.isfile(audio):
+        raise StoryboardError("the task's narration audio is missing, so it cannot be rebuilt")
+    clips = [clip for clip in board["clips"] if clip]
+    if not clips:
+        raise StoryboardError("the storyboard has no clips to rebuild from")
+    params = board["params"]
+    subtitle = os.path.join(folder, "subtitle.srt")
+    combined = os.path.join(folder, "combined-1.mp4")
+    final = os.path.join(folder, "final-1.mp4")
+    # None keeps the normal custom/random resolution (a continuous story pins its pick);
+    # a paid provider's track is reused from the first render, never generated again.
+    bgm_override = None
+    provider = task._VIDEO_MUSIC_PROVIDERS.get(params.bgm_type)
+    if provider:
+        kept = os.path.join(folder, f"{params.bgm_type}-bgm-1{provider['suffix']}")
+        bgm_override = kept if os.path.isfile(kept) else ""
+    task._render_backend.combine_videos(
+        combined_video_path=combined,
+        video_paths=clips,
+        audio_file=audio,
+        video_aspect=params.video_aspect,
+        video_fit_mode=params.video_fit_mode,
+        video_concat_mode=VideoConcatMode.sequential,
+        video_transition_mode=params.video_transition_mode,
+        max_clip_duration=params.video_clip_duration,
+        threads=params.n_threads,
+        clip_speed=params.video_clip_speed,
+    )
+    task._render_backend.generate_video(
+        video_path=combined,
+        audio_path=audio,
+        subtitle_path=subtitle if os.path.isfile(subtitle) else "",
+        output_file=final,
+        params=params,
+        bgm_file_override=bgm_override,
+    )
+    sm.state.update_task(
+        task_id, state=const.TASK_STATE_COMPLETE, progress=100,
+        videos=[final], combined_videos=[combined],
+    )
+    return final

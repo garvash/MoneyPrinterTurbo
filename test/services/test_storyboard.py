@@ -74,3 +74,178 @@ def test_story_plan_returns_empty_on_garbage(monkeypatch):
 
     llm_mod, _ = _planner(monkeypatch, *["not json"] * llm._max_retries)
     assert llm_mod.generate_story_plan("s", "script", amount=2) == {}
+
+
+# --- storyboard actions -------------------------------------------------------
+import json as _json
+import os
+from unittest.mock import patch
+
+import pytest
+
+from app.services import storyboard
+from app.utils import utils
+
+ACTION_PLAN = {"motions": ["M0", "M1"], "shots": [
+    {"take": 0, "event": "E0"}, {"take": 0, "event": "E1"}, {"take": 1, "event": "E2"}]}
+
+
+@pytest.fixture
+def task(tmp_path, monkeypatch):
+    monkeypatch.setattr(utils, "task_dir", lambda sub="": str(tmp_path / sub) if sub else str(tmp_path))
+    folder = tmp_path / "t1"
+    folder.mkdir()
+    for name in ("vid-0", "vid-1", "vid-2"):
+        (folder / f"{name}.mp4").write_bytes(b"mp4")
+        (folder / f"{name}.last.png").write_bytes(b"png")
+    (folder / "audio.mp3").write_bytes(b"mp3")
+    params = {"video_subject": "boat", "video_source": "comfyui", "story_mode": "continuous",
+              "story_plan": ACTION_PLAN, "scene_prompts": compose_prompts(ACTION_PLAN)}
+    (folder / "script.json").write_text(_json.dumps({
+        "script": "narration", "search_terms": ["kw"], "params": params,
+        "shot_clips": ["vid-0.mp4", "vid-1.mp4", "vid-2.mp4"]}), encoding="utf-8")
+    return folder
+
+
+def _saved(folder):
+    return _json.loads((folder / "script.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def comfy(task):
+    """Stub ComfyUI: each job saves vid-new<N>.mp4 in the task folder."""
+    made = []
+
+    def save(url, directory, source):
+        path = os.path.join(directory, f"vid-new{len(made)}.mp4")
+        made.append(path)
+        return path
+
+    with patch.object(storyboard.comfyui, "generate_video", return_value="http://u") as gen, \
+            patch.object(storyboard.comfyui, "uses_last_frame", return_value=True), \
+            patch.object(storyboard.comfyui, "extract_last_frame", side_effect=lambda p: p[:-4] + ".last.png"), \
+            patch("app.services.material._save_generated_video_with_retry", side_effect=save):
+        yield gen
+
+
+def test_load_returns_none_for_montage_and_old_tasks(task):
+    assert storyboard.load("t1")["prompts"] == compose_prompts(ACTION_PLAN)
+    payload = _saved(task)
+    payload["params"]["story_mode"] = "montage"
+    (task / "script.json").write_text(_json.dumps(payload), encoding="utf-8")
+    assert storyboard.load("t1") is None
+    del payload["shot_clips"]
+    payload["params"]["story_mode"] = "continuous"
+    (task / "script.json").write_text(_json.dumps(payload), encoding="utf-8")
+    assert storyboard.load("t1") is None
+    assert storyboard.load("no-such-task") is None
+
+
+def test_redo_pins_both_ends(task, comfy):
+    storyboard.redo_shot("t1", 1)
+    prompt = comfy.call_args.args[0]
+    assert prompt == "E1 M0 Ambient sound only, no music."
+    assert comfy.call_args.kwargs["first_frame"] == str(task / "vid-0.last.png")
+    assert comfy.call_args.kwargs["last_frame"] == str(task / "vid-1.last.png")
+    assert _saved(task)["shot_clips"] == ["vid-0.mp4", "vid-new0.mp4", "vid-2.mp4"]
+
+
+def test_redo_of_a_cut_pins_only_the_last_frame(task, comfy):
+    storyboard.redo_shot("t1", 2)
+    assert comfy.call_args.kwargs["first_frame"] == ""
+    assert comfy.call_args.kwargs["last_frame"] == str(task / "vid-2.last.png")
+
+
+def test_redo_of_a_shot_without_a_clip_is_refused(task, comfy):
+    payload = _saved(task)
+    payload["shot_clips"] = ["vid-0.mp4", ""]
+    (task / "script.json").write_text(_json.dumps(payload), encoding="utf-8")
+    for index in (1, 2):
+        with pytest.raises(storyboard.StoryboardError):
+            storyboard.redo_shot("t1", index)
+    comfy.assert_not_called()
+
+
+def test_redo_without_last_frame_support_is_refused(task, comfy):
+    with patch.object(storyboard.comfyui, "uses_last_frame", return_value=False):
+        with pytest.raises(storyboard.StoryboardError):
+            storyboard.redo_shot("t1", 1)
+    comfy.assert_not_called()
+
+
+def test_redo_from_rerenders_to_the_end_of_the_take(task, comfy):
+    storyboard.redo_from("t1", 0)
+    calls = comfy.call_args_list
+    assert len(calls) == 2
+    assert calls[0].kwargs["first_frame"] == ""
+    assert calls[1].kwargs["first_frame"] == str(task / "vid-new0.last.png")
+    assert all(not call.kwargs.get("last_frame") for call in calls)
+    assert _saved(task)["shot_clips"] == ["vid-new0.mp4", "vid-new1.mp4", "vid-2.mp4"]
+
+
+def test_redo_from_renders_a_missing_shot(task, comfy):
+    payload = _saved(task)
+    payload["shot_clips"] = ["vid-0.mp4", ""]
+    (task / "script.json").write_text(_json.dumps(payload), encoding="utf-8")
+    storyboard.redo_from("t1", 1)
+    assert comfy.call_args.kwargs["first_frame"] == str(task / "vid-0.last.png")
+    assert _saved(task)["shot_clips"] == ["vid-0.mp4", "vid-new0.mp4"]
+
+
+def test_set_event_recomposes_the_prompt_and_rejects_blank(task):
+    storyboard.set_event("t1", 1, "  A bottle cap spins past.  ")
+    params = _saved(task)["params"]
+    assert params["story_plan"]["shots"][1]["event"] == "A bottle cap spins past."
+    assert params["scene_prompts"][1] == (
+        "[CONTINUE] A bottle cap spins past. M0 Ambient sound only, no music.")
+    with pytest.raises(storyboard.StoryboardError):
+        storyboard.set_event("t1", 1, "   ")
+    with pytest.raises(ValueError):
+        storyboard.set_event("t1", 1, "")
+
+
+def _rebuild(task, bgm_type, bgm_file=""):
+    from app.services import llm, task as task_service, voice
+
+    payload = _saved(task)
+    payload["params"].update(bgm_type=bgm_type, bgm_file=bgm_file)
+    payload["shot_clips"] = ["vid-0.mp4", "", "vid-2.mp4"]
+    (task / "script.json").write_text(_json.dumps(payload), encoding="utf-8")
+    backend = task_service._render_backend
+    with patch.object(backend, "combine_videos") as combine, \
+            patch.object(backend, "generate_video", return_value=True) as render, \
+            patch.object(voice, "get_audio_duration", return_value=12.0), \
+            patch.object(task_service.sonilo, "generate_bgm") as paid, \
+            patch.object(llm, "_generate_response") as ask, \
+            patch.object(storyboard.comfyui, "generate_video") as comfy, \
+            patch.object(task_service.sm.state, "update_task"):
+        final = storyboard.rebuild("t1")
+    paid.assert_not_called(); ask.assert_not_called(); comfy.assert_not_called()
+    return final, combine.call_args.kwargs, render.call_args.kwargs
+
+
+def test_rebuild_reuses_audio_and_never_calls_paid_music(task):
+    (task / "sonilo-bgm-1.m4a").write_bytes(b"m4a")
+    final, combine, render = _rebuild(task, "sonilo")
+    assert final == str(task / "final-1.mp4")
+    assert combine["video_paths"] == [str(task / "vid-0.mp4"), str(task / "vid-2.mp4")]
+    assert combine["audio_file"] == str(task / "audio.mp3")
+    assert render["bgm_file_override"] == str(task / "sonilo-bgm-1.m4a")
+    assert render["subtitle_path"] == ""
+
+
+def test_rebuild_drops_provider_music_it_cannot_reuse(task):
+    _, _, render = _rebuild(task, "sonilo")
+    assert render["bgm_file_override"] == ""
+
+
+def test_rebuild_resolves_custom_and_pinned_music_as_before(task):
+    _, _, render = _rebuild(task, "random", "/songs/output003.mp3")
+    assert render["bgm_file_override"] is None
+    assert render["params"].bgm_file == "/songs/output003.mp3"
+
+
+def test_rebuild_without_narration_is_refused(task):
+    (task / "audio.mp3").unlink()
+    with pytest.raises(storyboard.StoryboardError):
+        storyboard.rebuild("t1")
