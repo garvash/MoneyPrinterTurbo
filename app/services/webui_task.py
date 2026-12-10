@@ -395,3 +395,74 @@ def _enqueue_generation(
             f"failed to submit WebUI generation task, task_id={task_id}, error={exc}"
         )
         raise
+
+
+_STORYBOARD_ACTIONS = ("redo", "redo_from", "rebuild")
+
+
+def _run_storyboard_job(task_id: str, action: str, index: int | None) -> None:
+    from app.services import storyboard
+
+    worker_thread_id = threading.get_ident()
+    log_handler_id = logger.add(
+        lambda message: _append_task_log(task_id, str(message)),
+        level=0,
+        format=format_log_record,
+        colorize=False,
+        filter=lambda record: (
+            log_scope_thread_id(record["thread"].id) == worker_thread_id
+            and runtime_log_filter(record)
+        ),
+    )
+    try:
+        # Same lock as generation: ComfyUI settings must not change mid-redo.
+        with config.runtime_config_lock():
+            if action == "redo":
+                storyboard.redo_shot(task_id, index)
+            elif action == "redo_from":
+                storyboard.redo_from(task_id, index)
+            else:
+                storyboard.rebuild(task_id)
+        sm.state.update_task(
+            task_id, state=const.TASK_STATE_COMPLETE, progress=100,
+            failed_stage=None, error=None,
+        )
+    except Exception as exc:
+        # The clips and script.json stay as they were; only this action failed.
+        logger.exception(f"storyboard {action} failed, task_id={task_id}: {exc}")
+        sm.state.update_task(
+            task_id, state=const.TASK_STATE_FAILED, progress=0,
+            failed_stage=f"storyboard_{action}",
+            error=str(exc) if isinstance(exc, storyboard.StoryboardError)
+            else f"{type(exc).__name__}: {exc}",
+        )
+    finally:
+        with _submission_lock:
+            _active_submissions.pop(f"storyboard:{task_id}", None)
+        try:
+            logger.remove(log_handler_id)
+        except ValueError:
+            pass
+
+
+def submit_storyboard_job(task_id: str, action: str, index: int | None = None) -> None:
+    """Queue a storyboard redo or rebuild on the WebUI worker; returns at once."""
+    from app.services import storyboard
+
+    if action not in _STORYBOARD_ACTIONS:
+        raise ValueError(f"unknown storyboard action: {action}")
+    with _submission_lock:
+        if task_id in _active_submissions.values():
+            raise storyboard.StoryboardError("this task is already busy")
+        _active_submissions[f"storyboard:{task_id}"] = task_id
+    sm.state.update_task(task_id, state=const.TASK_STATE_PROCESSING, progress=0)
+    try:
+        _task_manager.add_task(_run_storyboard_job, task_id=task_id, action=action, index=index)
+    except Exception:
+        with _submission_lock:
+            _active_submissions.pop(f"storyboard:{task_id}", None)
+        sm.state.update_task(
+            task_id, state=const.TASK_STATE_FAILED, progress=0,
+            failed_stage="scheduling", error="could not queue the storyboard action",
+        )
+        raise
