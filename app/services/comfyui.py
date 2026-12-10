@@ -27,6 +27,9 @@ PROMPT_PLACEHOLDER = "{{prompt}}"
 # Optional: a LoadImage node set to this chains each clip from the previous
 # clip's last frame. The first clip has no previous frame, so the node is dropped.
 FIRST_FRAME_PLACEHOLDER = "{{first_frame}}"
+# Optional: a LoadImage node set to this pins a redone clip's ending, so the clips
+# after it still join. Without a frame the node is dropped too.
+LAST_FRAME_PLACEHOLDER = "{{last_frame}}"
 # Scene prompts start with one of these: a cut starts fresh, a continue chains.
 CUT_TAG = "[CUT]"
 CONTINUE_TAG = "[CONTINUE]"
@@ -72,10 +75,10 @@ def _fill_prompt(node: Any, prompt: str) -> Any:
     return _fill_placeholder(node, PROMPT_PLACEHOLDER, prompt)
 
 
-def _drop_first_frame_nodes(workflow: dict) -> dict:
+def _drop_placeholder_nodes(workflow: dict, placeholder: str) -> dict:
     dropped = {
         node_id for node_id, node in workflow.items()
-        if FIRST_FRAME_PLACEHOLDER in json.dumps(node.get("inputs", {}))
+        if placeholder in json.dumps(node.get("inputs", {}))
     }
     if not dropped:
         return workflow
@@ -150,13 +153,21 @@ def draft_card(
     return path
 
 
-def uses_first_frame() -> bool:
+def _workflow_has(placeholder: str) -> bool:
     path = str(config.app.get("comfyui_workflow_path", "") or "").strip()
     try:
         with open(path, encoding="utf-8") as file:
-            return FIRST_FRAME_PLACEHOLDER in file.read()
+            return placeholder in file.read()
     except OSError:
         return False
+
+
+def uses_first_frame() -> bool:
+    return _workflow_has(FIRST_FRAME_PLACEHOLDER)
+
+
+def uses_last_frame() -> bool:
+    return _workflow_has(LAST_FRAME_PLACEHOLDER)
 
 
 def extract_last_frame(video_path: str) -> str:
@@ -196,7 +207,7 @@ def _upload_image(root: str, image_path: str) -> str:
     return f"{subfolder}/{result['name']}" if subfolder else str(result.get("name") or name)
 
 
-def load_workflow(prompt: str, first_frame_name: str = "") -> dict:
+def load_workflow(prompt: str, first_frame_name: str = "", last_frame_name: str = "") -> dict:
     path = str(config.app.get("comfyui_workflow_path", "") or "").strip()
     if not path:
         raise ComfyUIError("comfyui_workflow_path is not set")
@@ -219,9 +230,14 @@ def load_workflow(prompt: str, first_frame_name: str = "") -> dict:
             "in the prompt text of your text-to-video node"
         )
     workflow = _fill_prompt(workflow, prompt)
-    if first_frame_name:
-        return _fill_placeholder(workflow, FIRST_FRAME_PLACEHOLDER, first_frame_name)
-    return _drop_first_frame_nodes(workflow)
+    for placeholder, name in (
+        (FIRST_FRAME_PLACEHOLDER, first_frame_name), (LAST_FRAME_PLACEHOLDER, last_frame_name),
+    ):
+        workflow = (
+            _fill_placeholder(workflow, placeholder, name) if name
+            else _drop_placeholder_nodes(workflow, placeholder)
+        )
+    return workflow
 
 
 def _find_video_url(root: str, prompt_id: str, outputs: Any) -> str:
@@ -245,7 +261,7 @@ def _find_video_url(root: str, prompt_id: str, outputs: Any) -> str:
     return ""
 
 
-def generate_video(prompt: str, first_frame: str = "") -> str:
+def generate_video(prompt: str, first_frame: str = "", last_frame: str = "") -> str:
     """Run the workflow for one prompt and return the ``/view`` URL of its video.
 
     Returns "" when ComfyUI ran the job but it failed or produced no video, so
@@ -254,10 +270,16 @@ def generate_video(prompt: str, first_frame: str = "") -> str:
     timeout: every later scene would fail the same way.
     """
     root = _base_url()
+    if last_frame and not uses_last_frame():
+        raise ComfyUIError(
+            f"ComfyUI workflow has no {LAST_FRAME_PLACEHOLDER} placeholder; add a "
+            "LoadImage node set to it, wired to the video node's last-frame input"
+        )
     first_frame_name = (
         _upload_image(root, first_frame) if first_frame and uses_first_frame() else ""
     )
-    workflow = load_workflow(prompt, first_frame_name)
+    last_frame_name = _upload_image(root, last_frame) if last_frame else ""
+    workflow = load_workflow(prompt, first_frame_name, last_frame_name)
     generation_progress.submitting("comfyui")
     try:
         response = requests.post(

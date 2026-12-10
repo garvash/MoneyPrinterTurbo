@@ -241,6 +241,54 @@ def test_workflow_without_first_frame_placeholder_ignores_the_frame(tmp_path):
     assert post.call_count == 1  # no upload
 
 
+PINNED_WORKFLOW = {
+    **CHAINED_WORKFLOW,
+    "1": {"class_type": "MiniMaxH3ImageToVideo", "inputs": {
+        **CHAINED_WORKFLOW["1"]["inputs"], "last_frame": ["10", 0]}},
+    "10": {"class_type": "LoadImage", "inputs": {"image": "{{last_frame}}"}},
+}
+
+
+def test_workflow_drops_the_last_frame_node_when_no_frame_is_given(workflow_file):
+    workflow_file.write_text(json.dumps(PINNED_WORKFLOW), encoding="utf-8")
+    workflow = comfyui.load_workflow("smoke", first_frame_name="mpt_f.png")
+    assert "10" not in workflow
+    assert "last_frame" not in workflow["1"]["inputs"]
+    assert workflow["9"]["inputs"]["image"] == "mpt_f.png"
+
+
+def test_workflow_loads_the_uploaded_last_frame(workflow_file):
+    workflow_file.write_text(json.dumps(PINNED_WORKFLOW), encoding="utf-8")
+    workflow = comfyui.load_workflow("smoke", last_frame_name="mpt_x.png")
+    assert workflow["10"]["inputs"]["image"] == "mpt_x.png"
+    assert workflow["1"]["inputs"]["last_frame"] == ["10", 0]
+    assert "9" not in workflow  # no first frame given
+
+
+def test_generate_video_refuses_a_last_frame_without_the_placeholder(workflow_file, tmp_path):
+    workflow_file.write_text(json.dumps(CHAINED_WORKFLOW), encoding="utf-8")
+    frame = tmp_path / "end.png"
+    frame.write_bytes(b"png")
+    with patch.object(comfyui.requests, "post") as post:
+        with pytest.raises(comfyui.ComfyUIError, match=r"\{\{last_frame\}\}"):
+            comfyui.generate_video("smoke", last_frame=str(frame))
+    post.assert_not_called()
+
+
+def test_generate_video_uploads_and_sends_the_last_frame(workflow_file, tmp_path):
+    workflow_file.write_text(json.dumps(PINNED_WORKFLOW), encoding="utf-8")
+    frame = tmp_path / "end.png"
+    frame.write_bytes(b"png")
+    done = _response({"p1": {"status": {"status_str": "success", "completed": True}, "outputs": HISTORY_OUTPUTS}})
+    posts = [_response({"name": "mpt_end.png", "subfolder": "", "type": "input"}), _response({"prompt_id": "p1"})]
+    with patch.object(comfyui.requests, "post", side_effect=posts) as post, \
+            patch.object(comfyui.requests, "get", return_value=done):
+        comfyui.generate_video("smoke", last_frame=str(frame))
+    sent = post.call_args_list[1].kwargs["json"]["prompt"]
+    assert sent["10"]["inputs"]["image"] == "mpt_end.png"
+    assert "9" not in sent
+
+
 def test_extract_last_frame_returns_the_final_frame(tmp_path):
     from PIL import Image
     from app.utils import utils
