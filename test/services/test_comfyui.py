@@ -512,7 +512,9 @@ def test_material_loop_records_each_shot_clip(tmp_path):
             task_id="t1", search_terms=["a", "b", "c"], source="comfyui",
             audio_duration=10.0, max_clip_duration=5,
         )
-    patch_script.assert_any_call("t1", shot_clips=["vid-1.mp4", "", "vid-3.mp4"])
+    # Full paths: the clips may sit in a shared cache, not the task folder.
+    patch_script.assert_any_call(
+        "t1", shot_clips=[f"{tmp_path}/vid-1.mp4", "", f"{tmp_path}/vid-3.mp4"])
 
 
 def test_continuous_task_pins_a_random_bgm_file():

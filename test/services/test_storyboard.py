@@ -300,3 +300,26 @@ def test_a_damaged_plan_has_no_storyboard(task):
     payload["params"]["story_plan"] = {"motions": ["M"], "shots": [{"take": 3, "event": "a"}]}
     (task / "script.json").write_text(_json.dumps(payload), encoding="utf-8")
     assert storyboard.load("t1") is None
+
+
+def test_adopt_clips_copies_cached_clips_into_the_task_folder(task, tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "vid-a.mp4").write_bytes(b"A")
+    (cache / "vid-a.last.png").write_bytes(b"P")
+    payload = _saved(task)
+    payload["shot_clips"] = [str(cache / "vid-a.mp4"), "", "vid-2.mp4"]
+    (task / "script.json").write_text(_json.dumps(payload), encoding="utf-8")
+    storyboard.adopt_clips("t1")
+    assert _saved(task)["shot_clips"] == ["vid-a.mp4", "", "vid-2.mp4"]
+    assert (task / "vid-a.mp4").read_bytes() == b"A"
+    assert (task / "vid-a.last.png").read_bytes() == b"P"
+    assert storyboard.load("t1")["clips"][0] == str(task / "vid-a.mp4")
+
+
+def test_adopt_clips_drops_clips_that_no_longer_exist(task, tmp_path):
+    payload = _saved(task)
+    payload["shot_clips"] = [str(tmp_path / "gone" / "vid-x.mp4")]
+    (task / "script.json").write_text(_json.dumps(payload), encoding="utf-8")
+    storyboard.adopt_clips("t1")
+    assert _saved(task)["shot_clips"] == [""]

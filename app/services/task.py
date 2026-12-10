@@ -2176,6 +2176,9 @@ def _run_pipeline(
     if type(params.video_concat_mode) is str:
         params.video_concat_mode = VideoConcatMode(params.video_concat_mode)
 
+    if (params.video_source == "comfyui" and params.story_mode == "continuous"
+            and not params.draft):
+        storyboard.adopt_clips(task_id)
     _pin_continuous_bgm(task_id, params, video_script, video_terms)
     generation_progress.stage("rendering")
     # 6. Generate final videos

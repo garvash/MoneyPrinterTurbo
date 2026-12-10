@@ -9,6 +9,7 @@ cut; the rest continue from the previous clip's last frame.
 import copy
 import json
 import os
+import shutil
 
 from app.models.schema import VideoConcatMode, VideoParams
 from app.services import comfyui
@@ -117,6 +118,33 @@ def _write(task_id: str, **changes) -> None:
         payload.setdefault("params", {}).update(changes.pop("params", {}))
         payload.update(changes)
         task_artifacts._write_json_atomic(task_artifacts._script_file(task_id), payload)
+
+
+def adopt_clips(task_id: str) -> None:
+    """Copy a finished render's clips into the task folder and record them by name.
+
+    Clips may be saved to a shared cache that is cleaned up later; the storyboard
+    must keep its own copies to redo and rebuild from.
+    """
+    payload = _read(task_id) or {}
+    folder = utils.task_dir(task_id)
+    adopted = []
+    for clip in payload.get("shot_clips") or []:
+        clip = str(clip or "")
+        if not clip or not os.path.dirname(clip):
+            adopted.append(clip)
+            continue
+        source = os.path.abspath(clip)
+        if not os.path.isfile(source):
+            adopted.append("")
+            continue
+        name = os.path.basename(source)
+        for path in (source, f"{os.path.splitext(source)[0]}.last.png"):
+            target = os.path.join(folder, os.path.basename(path))
+            if os.path.isfile(path) and os.path.abspath(target) != path:
+                shutil.copy2(path, target)
+        adopted.append(name)
+    _write(task_id, shot_clips=adopted)
 
 
 def set_event(task_id: str, index: int, event: str) -> None:

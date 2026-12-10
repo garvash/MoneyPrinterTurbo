@@ -3023,7 +3023,7 @@ def _download_videos_comfyui_on_demand(
     """
     video_paths: List[str] = []
     material_sources: list[dict[str, Any]] = []
-    # Clip basename per shot ("" if it failed), for the storyboard.
+    # Saved clip path per shot ("" if it failed), for the storyboard.
     shot_clips: List[str] = []
     total_duration = 0.0
     chain_frames = comfyui.uses_first_frame()
@@ -3045,7 +3045,7 @@ def _download_videos_comfyui_on_demand(
             )
             if not saved_video_path:
                 continue
-            shot_clips[-1] = os.path.basename(saved_video_path)
+            shot_clips[-1] = saved_video_path
             item = MaterialInfo()
             item.provider = "comfyui"
             item.url = video_url
