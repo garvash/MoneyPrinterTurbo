@@ -1330,8 +1330,11 @@ def _normalize_story_plan(answer, amount: int) -> dict:
         if not isinstance(take, dict):
             continue
         motion = str(take.get("motion") or "").strip()
+        raw_events = take.get("events")
+        if not isinstance(raw_events, list):
+            continue
         events = [
-            str(event).strip() for event in take.get("events") or []
+            event.strip() for event in raw_events
             if isinstance(event, str) and event.strip()
         ][:amount - len(shots)]
         if not motion or not events:
@@ -1400,7 +1403,11 @@ part of the narration, grouped into takes.
             except ValueError:
                 pass
         plan = _normalize_story_plan(answer, amount)
-        if plan:
+        last_attempt = attempt == _max_retries - 1
+        # Too few shots run out before the narration ends, and the clips then loop back.
+        if plan and (len(plan["shots"]) >= amount or last_attempt):
+            if len(plan["shots"]) < amount:
+                logger.warning(f"story plan has {len(plan['shots'])} of {amount} shots")
             logger.success(f"story plan: {plan}")
             return plan
         if attempt < _max_retries - 1:

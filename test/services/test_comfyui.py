@@ -522,10 +522,10 @@ def test_continuous_task_pins_a_random_bgm_file():
     params = VideoParams(video_subject="s", video_source="comfyui", story_mode="continuous",
                          bgm_type="random", bgm_file="")
     with patch.object(task_service.video, "get_bgm_file", return_value="/songs/output003.mp3"), \
-            patch.object(task_service, "save_script_data") as save:
+            patch.object(task_service.task_artifacts, "patch_script_data") as save:
         task_service._pin_continuous_bgm("t", params, "script", ["kw"])
     assert params.bgm_file == "/songs/output003.mp3"
-    assert save.call_args.args[3].bgm_file == "/songs/output003.mp3"
+    assert save.call_args.kwargs["params"].bgm_file == "/songs/output003.mp3"
 
 
 def test_montage_task_keeps_random_bgm_random():
@@ -533,6 +533,35 @@ def test_montage_task_keeps_random_bgm_random():
     from app.services import task as task_service
 
     params = VideoParams(video_subject="s", video_source="comfyui", bgm_type="random", bgm_file="")
-    with patch.object(task_service, "save_script_data") as save:
+    with patch.object(task_service.task_artifacts, "patch_script_data") as save:
         task_service._pin_continuous_bgm("t", params, "script", ["kw"])
     assert params.bgm_file == "" and save.call_count == 0
+
+
+def test_pinning_random_bgm_keeps_the_shot_clips(tmp_path, monkeypatch):
+    from app.models.schema import VideoParams
+    from app.services import task as task_service
+    from app.utils import utils
+
+    monkeypatch.setattr(utils, "task_dir", lambda sub="": str(tmp_path / sub))
+    (tmp_path / "t").mkdir()
+    (tmp_path / "t" / "script.json").write_text(json.dumps(
+        {"script": "s", "search_terms": ["kw"], "params": {}, "shot_clips": ["vid-1.mp4"],
+         "material_sources": [{"provider": "comfyui"}]}), encoding="utf-8")
+    params = VideoParams(video_subject="s", video_source="comfyui", story_mode="continuous",
+                         bgm_type="random", bgm_file="")
+    with patch.object(task_service.video, "get_bgm_file", return_value="/songs/output003.mp3"):
+        task_service._pin_continuous_bgm("t", params, "s", ["kw"])
+    saved = json.loads((tmp_path / "t" / "script.json").read_text(encoding="utf-8"))
+    assert saved["shot_clips"] == ["vid-1.mp4"]
+    assert saved["material_sources"] == [{"provider": "comfyui"}]
+    assert saved["params"]["bgm_file"] == "/songs/output003.mp3"
+
+
+def test_continuous_task_replans_when_the_supplied_plan_is_malformed():
+    from app.services.storyboard import compose_prompts
+
+    bad = {"motions": ["M"], "shots": [{"take": 2, "event": "a"}]}
+    params, planner, _, download, _ = _continuous_task(story_plan=bad)
+    assert planner.call_count == 1
+    assert download.call_args.kwargs["search_terms"] == compose_prompts(STORY_PLAN)

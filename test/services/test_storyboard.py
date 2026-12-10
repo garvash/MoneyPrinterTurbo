@@ -258,3 +258,45 @@ def test_has_storyboard_reads_a_loaded_script():
     assert not storyboard.has_storyboard({"params": {**params, "draft": True}, "shot_clips": []})
     assert not storyboard.has_storyboard({"params": {**params, "story_mode": "montage"}, "shot_clips": []})
     assert not storyboard.has_storyboard(None)
+
+
+def test_story_plan_retries_a_short_plan(monkeypatch):
+    short = '{"takes": [{"motion": "M", "events": ["a"]}]}'
+    full = '{"takes": [{"motion": "M", "events": ["a", "b"]}]}'
+    llm, sent = _planner(monkeypatch, short, full)
+    plan = llm.generate_story_plan("s", "script", amount=2)
+    assert [shot["event"] for shot in plan["shots"]] == ["a", "b"]
+    assert len(sent) == 2
+
+
+def test_story_plan_accepts_a_short_plan_on_the_last_try(monkeypatch):
+    from app.services import llm
+
+    short = '{"takes": [{"motion": "M", "events": ["a"]}]}'
+    llm_mod, sent = _planner(monkeypatch, *[short] * llm._max_retries)
+    assert [shot["event"] for shot in llm_mod.generate_story_plan("s", "script", amount=2)["shots"]] == ["a"]
+    assert len(sent) == llm._max_retries
+
+
+def test_story_plan_ignores_events_that_are_not_a_list(monkeypatch):
+    llm, _ = _planner(monkeypatch, '{"takes": [{"motion": "M", "events": "A leaf drifts"},'
+                                   ' {"motion": "N", "events": ["b"]}]}')
+    assert llm.generate_story_plan("s", "script", amount=1) == {
+        "motions": ["N"], "shots": [{"take": 0, "event": "b"}]}
+
+
+def test_is_valid_plan_rejects_malformed_plans():
+    assert storyboard.is_valid_plan(ACTION_PLAN)
+    assert not storyboard.is_valid_plan({"shots": [{"take": 0, "event": "a"}]})
+    assert not storyboard.is_valid_plan({"motions": ["M"], "shots": [{"take": 1, "event": "a"}]})
+    assert not storyboard.is_valid_plan({"motions": ["M"], "shots": [{"take": 0, "event": " "}]})
+    assert not storyboard.is_valid_plan({"motions": ["M"], "shots": []})
+    assert not storyboard.is_valid_plan({"motions": [""], "shots": [{"take": 0, "event": "a"}]})
+    assert not storyboard.is_valid_plan(None)
+
+
+def test_a_damaged_plan_has_no_storyboard(task):
+    payload = _saved(task)
+    payload["params"]["story_plan"] = {"motions": ["M"], "shots": [{"take": 3, "event": "a"}]}
+    (task / "script.json").write_text(_json.dumps(payload), encoding="utf-8")
+    assert storyboard.load("t1") is None

@@ -1794,19 +1794,27 @@ def _dismiss_storyboard_dialog():
     st.session_state.pop("storyboard_task_id", None)
 
 
+def _storyboard_refresh_seconds(busy):
+    # Each refresh re-sends every shot's clip, so poll only while an action runs.
+    return 2 if busy else None
+
+
 @st.dialog(tr("Storyboard"), width="large", on_dismiss=_dismiss_storyboard_dialog)
 def _render_storyboard_dialog(task_id):
-    _render_storyboard(task_id)
+    busy = webui_task.is_generation_active(task_id)
+    st.fragment(_render_storyboard, run_every=_storyboard_refresh_seconds(busy))(task_id, busy)
 
 
-@st.fragment(run_every=2)
-def _render_storyboard(task_id):
-    """Shots of a continuous story with Redo, Redo from here and Rebuild; refreshes while busy."""
+def _render_storyboard(task_id, was_busy):
+    """Shots of a continuous story with Redo, Redo from here and Rebuild."""
+    busy = webui_task.is_generation_active(task_id)
+    if was_busy and not busy:
+        # The action finished: redraw once with the new clips, and stop polling.
+        st.rerun(scope="app")
     board = storyboard.load(task_id)
     if board is None:
         st.info(tr("Task Restore Failed"))
         return
-    busy = webui_task.is_generation_active(task_id)
     if busy:
         st.info(tr("Storyboard Busy"))
     task_state = sm.state.get_task(task_id) or {}
@@ -1856,7 +1864,8 @@ def _submit_storyboard_job(task_id, action, index=None):
     except storyboard.StoryboardError as exc:
         st.error(str(exc))
         return
-    st.rerun(scope="fragment")
+    # A full rerun reopens the dialog, which then polls while the action runs.
+    st.rerun(scope="app")
 
 
 def _dismiss_task_restore_dialog():

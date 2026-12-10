@@ -4,7 +4,8 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).parent.parent.parent
 WEBUI_MAIN = ROOT_DIR / "webui" / "Main.py"
-HELPERS = {"_restored_scene_prompts_state", "_pinned_scene_prompts", "_draft_scene_prompts_state"}
+HELPERS = {"_restored_scene_prompts_state", "_pinned_scene_prompts", "_draft_scene_prompts_state",
+           "_storyboard_refresh_seconds"}
 
 
 def _load_helpers():
@@ -69,3 +70,10 @@ def test_restored_state_carries_the_story_plan():
     assert stored["plan"] == plan
     assert pinned(stored, "s") == ["[CUT] a"]
     assert restored_state({"video_script": "s", "scene_prompts": ["[CUT] a"]})["plan"] is None
+
+
+def test_storyboard_polls_only_while_an_action_runs():
+    # Every refresh re-sends each shot's clip, so an idle dialog must not poll.
+    refresh = HELPERS_NS["_storyboard_refresh_seconds"]
+    assert refresh(True) == 2
+    assert refresh(False) is None

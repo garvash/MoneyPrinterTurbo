@@ -931,6 +931,9 @@ def get_video_materials(
             # One story, one take: a shot pool split across videos would break it.
             params.video_count = 1
             plan = params.story_plan
+            if plan and not storyboard.is_valid_plan(plan):
+                logger.warning("the supplied story plan is malformed; planning again")
+                plan = None
             if not plan and video_script:
                 plan = llm.generate_story_plan(
                     video_subject=params.video_subject,
@@ -1220,7 +1223,8 @@ def _pin_continuous_bgm(task_id, params, video_script, video_terms):
         return
     params.bgm_file = video.get_bgm_file(bgm_type="random")
     if params.bgm_file:
-        save_script_data(task_id, video_script, video_terms, params)
+        # Patch, not rewrite: the material step has already recorded shot_clips here.
+        task_artifacts.patch_script_data(task_id, params=params)
 
 
 def generate_final_videos(

@@ -17,6 +17,23 @@ from app.utils import utils
 NO_MUSIC = "Ambient sound only, no music."
 
 
+def is_valid_plan(plan) -> bool:
+    """A plan every storyboard function can use: plans also arrive from the API and old files."""
+    if not isinstance(plan, dict):
+        return False
+    motions, shots = plan.get("motions"), plan.get("shots")
+    if not isinstance(motions, list) or not isinstance(shots, list) or not shots:
+        return False
+    if not all(isinstance(motion, str) and motion.strip() for motion in motions):
+        return False
+    return all(
+        isinstance(shot, dict) and isinstance(shot.get("take"), int)
+        and 0 <= shot["take"] < len(motions)
+        and isinstance(shot.get("event"), str) and shot["event"].strip()
+        for shot in shots
+    )
+
+
 def compose_prompts(plan: dict) -> list[str]:
     prompts = []
     previous_take = None
@@ -57,9 +74,8 @@ def has_storyboard(script_data: dict | None) -> bool:
     raw = (script_data or {}).get("params") if isinstance(script_data, dict) else None
     if not isinstance(raw, dict) or not isinstance(script_data.get("shot_clips"), list):
         return False
-    plan = raw.get("story_plan")
     return (raw.get("video_source") == "comfyui" and raw.get("story_mode") == "continuous"
-            and not raw.get("draft") and isinstance(plan, dict) and bool(plan.get("shots")))
+            and not raw.get("draft") and is_valid_plan(raw.get("story_plan")))
 
 
 def load(task_id: str) -> dict | None:
