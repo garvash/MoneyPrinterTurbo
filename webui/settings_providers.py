@@ -12,6 +12,7 @@ from app.models.llm_provider import LLM_PROVIDER_REGISTRY
 from app.services import (
     aigei,
     comfyui,
+    hiapi_video,
     infistar_video,
     jalapeno_video,
     modelflare_video,
@@ -106,6 +107,7 @@ def configured_material_providers(settings, groups, codex_connected=False):
             "infistar": infistar_video.is_enabled(settings),
             "jalapeno": jalapeno_video.is_enabled(settings),
             "modelflare": bool(modelflare_video.get_api_key(settings)),
+            "hiapi": bool(hiapi_video.get_api_key(settings)),
             "muapi": muapi.is_enabled(settings),
             "useapi": useapi.is_enabled(settings),
             "useapi_image": useapi.is_enabled(settings),
