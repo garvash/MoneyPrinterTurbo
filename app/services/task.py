@@ -38,6 +38,7 @@ from app.services import (
     ofox,
     render_backend,
     sonilo,
+    storyboard,
     subtitle,
     task_artifacts,
     twelvelabs,
@@ -926,6 +927,23 @@ def get_video_materials(
             return None
     else:
         logger.info(f"\n\n## downloading videos from {params.video_source}")
+        if params.video_source == "comfyui" and params.story_mode == "continuous":
+            # One story, one take: a shot pool split across videos would break it.
+            params.video_count = 1
+            plan = params.story_plan
+            if not plan and video_script:
+                plan = llm.generate_story_plan(
+                    video_subject=params.video_subject,
+                    video_script=video_script,
+                    amount=max(1, math.ceil(audio_duration / max(1, params.video_clip_duration))),
+                )
+            if plan:
+                params.story_plan = plan
+                params.scene_prompts = storyboard.compose_prompts(plan)
+                # Saved with the task so the storyboard and "Regenerate Task" reuse it.
+                save_script_data(task_id, video_script, video_terms, params)
+            else:
+                logger.warning("story planning failed; writing scene prompts instead")
         pinned_prompts = [p.strip() for p in params.scene_prompts or [] if p.strip()]
         if params.video_source == "comfyui" and pinned_prompts:
             # A rerun of a draft renders exactly the shots the draft showed.
@@ -1193,6 +1211,16 @@ def _get_material_source_groups(task_id: str, video_paths: list[str]) -> dict[st
     except (OSError, ValueError, AttributeError, TypeError) as exc:
         logger.warning(f"Cannot read material keyword groups: task_id={task_id}, error={exc}")
         return {}
+
+
+def _pin_continuous_bgm(task_id, params, video_script, video_terms):
+    """A storyboard rebuild must mix the same song, so a continuous story fixes its random pick."""
+    if (params.video_source != "comfyui" or params.story_mode != "continuous"
+            or params.bgm_type != "random" or params.bgm_file):
+        return
+    params.bgm_file = video.get_bgm_file(bgm_type="random")
+    if params.bgm_file:
+        save_script_data(task_id, video_script, video_terms, params)
 
 
 def generate_final_videos(
@@ -2144,6 +2172,7 @@ def _run_pipeline(
     if type(params.video_concat_mode) is str:
         params.video_concat_mode = VideoConcatMode(params.video_concat_mode)
 
+    _pin_continuous_bgm(task_id, params, video_script, video_terms)
     generation_progress.stage("rendering")
     # 6. Generate final videos
     partial_results = {}

@@ -445,3 +445,94 @@ def test_wrapped_card_lines_fit_inside_the_text_width(text):
     lines = comfyui._wrap(draw, text, font, 900)
     assert all(draw.textlength(line, font=font) <= 900 for line in lines)
     assert "".join(lines).replace(" ", "") == text.replace(" ", "")
+
+
+STORY_PLAN = {"motions": ["M"], "shots": [{"take": 0, "event": "a"}, {"take": 0, "event": "b"}]}
+
+
+def _continuous_task(plan=STORY_PLAN, **extra):
+    from app.services import llm
+
+    with patch.object(llm, "generate_story_plan", return_value=plan) as planner:
+        params, generate_terms, download, save = _comfyui_task(
+            story_mode="continuous", generated=["[CUT] montage"], **extra)
+    return params, planner, generate_terms, download, save
+
+
+def test_continuous_task_plans_a_story_and_sends_composed_prompts():
+    from app.services.storyboard import compose_prompts
+
+    params, planner, generate_terms, download, save = _continuous_task()
+    assert planner.call_args.kwargs["amount"] == 2  # ceil(10s / 5s)
+    assert generate_terms.call_count == 0
+    assert download.call_args.kwargs["search_terms"] == compose_prompts(STORY_PLAN)
+    saved = save.call_args.args[3]
+    assert saved.story_plan == STORY_PLAN
+    assert saved.scene_prompts == compose_prompts(STORY_PLAN)
+
+
+def test_continuous_task_reuses_a_pinned_plan_without_the_llm():
+    from app.services.storyboard import compose_prompts
+
+    params, planner, _, download, _ = _continuous_task(story_plan=STORY_PLAN)
+    assert planner.call_count == 0
+    assert download.call_args.kwargs["search_terms"] == compose_prompts(STORY_PLAN)
+
+
+def test_continuous_task_falls_back_to_scene_prompts_when_planning_fails():
+    params, planner, generate_terms, download, _ = _continuous_task(plan={})
+    assert generate_terms.call_args.kwargs["scene_prompts"] is True
+    assert download.call_args.kwargs["search_terms"] == ["[CUT] montage"]
+
+
+def test_continuous_task_makes_one_video():
+    params, planner, _, download, _ = _continuous_task(video_count=3)
+    assert params.video_count == 1
+    assert planner.call_args.kwargs["amount"] == 2  # one video's worth of shots
+
+
+def test_montage_task_does_not_plan_a_story():
+    from app.services import llm
+
+    with patch.object(llm, "generate_story_plan") as planner:
+        _, generate_terms, _, _ = _comfyui_task(generated=["[CUT] a"])
+    assert planner.call_count == 0
+    assert generate_terms.call_count == 1
+
+
+def test_material_loop_records_each_shot_clip(tmp_path):
+    urls = iter(["http://u/1", "", "http://u/3"])
+    with patch.object(material.comfyui, "generate_video", side_effect=lambda term, **_: next(urls)), \
+            patch.object(material, "_save_generated_video_with_retry", side_effect=lambda url, *_: f"{tmp_path}/vid-{url[-1]}.mp4"), \
+            patch.object(material.comfyui, "extract_last_frame", return_value=""), \
+            patch.object(material, "_get_downloaded_video_duration", return_value=5.0), \
+            patch.object(material, "_persist_material_sources"), \
+            patch.object(material.task_artifacts, "patch_script_data") as patch_script:
+        material.download_videos(
+            task_id="t1", search_terms=["a", "b", "c"], source="comfyui",
+            audio_duration=10.0, max_clip_duration=5,
+        )
+    patch_script.assert_any_call("t1", shot_clips=["vid-1.mp4", "", "vid-3.mp4"])
+
+
+def test_continuous_task_pins_a_random_bgm_file():
+    from app.models.schema import VideoParams
+    from app.services import task as task_service
+
+    params = VideoParams(video_subject="s", video_source="comfyui", story_mode="continuous",
+                         bgm_type="random", bgm_file="")
+    with patch.object(task_service.video, "get_bgm_file", return_value="/songs/output003.mp3"), \
+            patch.object(task_service, "save_script_data") as save:
+        task_service._pin_continuous_bgm("t", params, "script", ["kw"])
+    assert params.bgm_file == "/songs/output003.mp3"
+    assert save.call_args.args[3].bgm_file == "/songs/output003.mp3"
+
+
+def test_montage_task_keeps_random_bgm_random():
+    from app.models.schema import VideoParams
+    from app.services import task as task_service
+
+    params = VideoParams(video_subject="s", video_source="comfyui", bgm_type="random", bgm_file="")
+    with patch.object(task_service, "save_script_data") as save:
+        task_service._pin_continuous_bgm("t", params, "script", ["kw"])
+    assert params.bgm_file == "" and save.call_count == 0

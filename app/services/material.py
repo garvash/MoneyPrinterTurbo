@@ -3023,6 +3023,8 @@ def _download_videos_comfyui_on_demand(
     """
     video_paths: List[str] = []
     material_sources: list[dict[str, Any]] = []
+    # Clip basename per shot ("" if it failed), for the storyboard.
+    shot_clips: List[str] = []
     total_duration = 0.0
     chain_frames = comfyui.uses_first_frame()
     first_frame = ""
@@ -3034,6 +3036,7 @@ def _download_videos_comfyui_on_demand(
             if not continues:
                 # A story cut starts fresh, even if the clip before it failed.
                 first_frame = ""
+            shot_clips.append("")
             video_url = comfyui.generate_video(prompt, first_frame=first_frame)
             if not video_url:
                 continue
@@ -3042,6 +3045,7 @@ def _download_videos_comfyui_on_demand(
             )
             if not saved_video_path:
                 continue
+            shot_clips[-1] = os.path.basename(saved_video_path)
             item = MaterialInfo()
             item.provider = "comfyui"
             item.url = video_url
@@ -3056,6 +3060,7 @@ def _download_videos_comfyui_on_demand(
                 first_frame = comfyui.extract_last_frame(saved_video_path)
     finally:
         _persist_material_sources(task_id, material_sources)
+        task_artifacts.patch_script_data(task_id, shot_clips=shot_clips)
     logger.success(f"generated and downloaded {len(video_paths)} comfyui videos")
     return video_paths
 
