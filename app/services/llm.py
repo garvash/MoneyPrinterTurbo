@@ -1133,9 +1133,41 @@ def generate_terms(
     app_config=None,
     *,
     keyword_language: Literal["en", "zh"] = "en",
+    scene_prompts: bool = False,
 ) -> List[str]:
     video_script = utils.remove_pause_tags(video_script or "").strip()
-    if match_script_order:
+    if scene_prompts:
+        # Text-to-video models need a described shot, not a stock-search keyword,
+        # and the shots must follow the narration to read as one story.
+        goal = (
+            f"Write {amount} chronological text-to-video scene prompts that "
+            "illustrate the video script from start to finish, one scene per "
+            "consecutive part of the narration."
+        )
+        ordering_rule = (
+            "6. keep the prompts in the same order as the script narration; "
+            "prompt N must show what the narrator says in part N of the script.\n"
+            "7. start each prompt with [CONTINUE] if it carries on the previous "
+            "shot's action in the same place and moment, or [CUT] if the story "
+            "moves to a new place, time or subject. The first prompt starts with [CUT].\n"
+            # The video model continues from the previous shot's last frame and takes the
+            # subject's direction from it: a reframe makes it move the subject to fit the
+            # new framing, which can reverse its travel, and a named direction fights it.
+            "8. a [CONTINUE] prompt keeps the same camera angle and framing as the "
+            "previous shot (a slow camera move is fine, a jump to a new framing is not) "
+            "and does not name a new direction of travel: the subject simply carries on. "
+            "To change the camera angle or framing, start a [CUT] instead.\n"
+            "9. use as few [CUT]s as the narration allows: keep one camera angle and "
+            "continue it across consecutive parts of the narration, and cut only when the "
+            "story moves to a new place, time or subject, not to vary the shot."
+        )
+        output_example = json.dumps([
+            "[CUT] A young woman in a grey hoodie hurries through a dim apartment hallway "
+            "as a smoke alarm flashes red, low front shot, cinematic lighting.",
+            "[CONTINUE] The same young woman in a grey hoodie carries on and stops at the "
+            "apartment door, same low front shot, tense, cinematic lighting.",
+        ][:amount])
+    elif match_script_order:
         goal = (
             f"Generate {amount} chronological stock-video search terms that follow "
             "the order of topics in the video script."
@@ -1167,12 +1199,24 @@ def generate_terms(
         "each search term should consist of 1-3 words, "
         "always add the main subject of the video."
     )
+    noun = "prompts" if scene_prompts else "search terms"
+    if scene_prompts:
+        term_rule = (
+            "each prompt is one or two sentences (at most 60 words) describing "
+            "exactly what the camera shows: subject, action, setting, lighting "
+            "and camera movement. Describe the same main character, setting and "
+            "visual style in the same words in every prompt so the clips form "
+            "one continuous story. No on-screen text, captions or logos."
+        )
     language_rule = "reply with english search terms only."
     language_reminder = (
         "Please note that you must use English for generating video search terms; "
         "Chinese is not accepted."
     )
-    if keyword_language == "zh":
+    if scene_prompts:
+        language_rule = "write the prompts in english only."
+        language_reminder = ""
+    elif keyword_language == "zh":
         term_rule = (
             "每个关键词用简短的中文短语描述一个素材库里可检索的画面，"
             "提取人物、物体、动作或场景。避开抽象概念和重复画面，"
@@ -1195,16 +1239,16 @@ def generate_terms(
         )
 
     prompt = f"""
-# Role: Video Search Terms Generator
+# Role: {"Text-to-Video Scene Prompt Writer" if scene_prompts else "Video Search Terms Generator"}
 
 ## Goals:
 {goal}
 
 ## Constrains:
-1. the search terms are to be returned as a json-array of strings.
+1. the {noun} are to be returned as a json-array of strings.
 2. {term_rule}
 3. you must only return the json-array of strings. you must not return anything else. you must not return the script.
-4. the search terms must be related to the subject of the video.
+4. the {noun} must be related to the subject of the video.
 5. {language_rule}
 {ordering_rule}
 

@@ -51,12 +51,14 @@ from app.services import material_upload as material_upload_service
 from app.services import (
     aigei,
     cache_manager,
+    comfyui,
     llm,
     loomloom,
     material,
     metaso_minimax,
     muapi,
     infistar_video,
+    hiapi_video,
     jalapeno_video,
     modelflare_video,
     ofox,
@@ -150,10 +152,12 @@ VIDEO_SOURCE_GROUPS = {
         "volcengine_seedance",
         "infistar",
         "modelflare",
+        "hiapi",
         "jalapeno",
         "wavespeed",
         "muapi",
         "useapi",
+        "comfyui",
     ),
     "ai_image": ("openai_image", "codex_image", "useapi_image"),
     "local": ("local",),
@@ -786,6 +790,7 @@ def _initialize_session_state():
         "volcengine_seedance_confirm_charge": False,
         "infistar_confirm_charge": False,
         "modelflare_confirm_charge": False,
+        "hiapi_confirm_charge": False,
         "jalapeno_confirm_charge": False,
         "ofox_confirm_charge": False,
         "metaso_minimax_confirm_charge": False,
@@ -1577,6 +1582,31 @@ def _apply_pending_task_restore():
     return True
 
 
+def _restored_scene_prompts_state(params):
+    """Remember a restored task's ComfyUI shots together with the script they describe."""
+    prompts = [str(p) for p in params.get("scene_prompts") or [] if str(p).strip()]
+    if not prompts:
+        return None
+    return {"script": params.get("video_script") or "", "prompts": prompts}
+
+
+def _draft_scene_prompts_state(script_data):
+    """The shots a submitted draft saved in its script.json, keyed by the script it rendered."""
+    params = script_data.get("params") if isinstance(script_data, dict) else None
+    if not isinstance(params, dict):
+        return None
+    return _restored_scene_prompts_state(
+        {"video_script": script_data.get("script"), "scene_prompts": params.get("scene_prompts")}
+    )
+
+
+def _pinned_scene_prompts(stored, video_script):
+    # Shots written for another script would show the wrong story, so an edit drops them.
+    if not stored or stored.get("script") != (video_script or ""):
+        return None
+    return list(stored["prompts"])
+
+
 def _apply_restored_params(params):
     """
     把一份完整的生成参数写回页面控件状态。
@@ -1593,6 +1623,8 @@ def _apply_restored_params(params):
     st.session_state["video_subject"] = params.get("video_subject") or ""
     st.session_state["video_script"] = params.get("video_script") or ""
     st.session_state["video_terms"] = str(video_terms)
+    st.session_state["comfyui_draft_checkbox"] = bool(params.get("draft", False))
+    st.session_state["restored_scene_prompts"] = _restored_scene_prompts_state(params)
     _set_stable_widget_value(
         "script_language_select", params.get("video_language") or ""
     )
@@ -3464,10 +3496,12 @@ def _material_provider_labels():
         "volcengine_seedance": tr("Volcano Engine Seedance"),
         "infistar": tr("Infistar AI Video"),
         "modelflare": tr("Modelflare AI Video"),
+        "hiapi": tr("HiAPI AI Video"),
         "jalapeno": tr("Jalapeno Cloud AI Video"),
         "wavespeed": tr("WaveSpeed AI Video"),
         "muapi": tr("MuAPI AI Video"),
         "useapi": tr("useapi.net AI Video"),
+        "comfyui": tr("Local ComfyUI Video"),
         "openai_image": tr("OpenAI Compatible Text-to-Image"),
         "codex_image": tr("codex.image.label"),
         "useapi_image": tr("useapi.net Nano Banana Images"),
@@ -4042,6 +4076,8 @@ def _render_material_provider_settings(provider):
         _render_jalapeno_provider_settings()
     elif provider == "modelflare":
         _render_modelflare_provider_settings()
+    elif provider == "hiapi":
+        _render_hiapi_provider_settings(app_settings)
     elif provider == "wavespeed":
         wavespeed_api_key = _get_material_api_keys("wavespeed_api_keys")
         st.markdown("**WaveSpeed**")
@@ -4230,6 +4266,38 @@ def _render_material_provider_settings(provider):
 
         with st.container():
             render_codex_login(tr)
+    elif provider == "comfyui":
+        st.markdown(f"**{tr('Local ComfyUI Video')}**")
+        for field, label, placeholder, help_key in (
+            ("comfyui_base_url", "ComfyUI Base URL", comfyui.DEFAULT_BASE_URL, None),
+            (
+                "comfyui_workflow_path",
+                "ComfyUI Workflow Path",
+                "C:/path/to/workflow_api.json",
+                "ComfyUI Workflow Path Help",
+            ),
+        ):
+            value = st.text_input(
+                tr(label),
+                value=str(app_settings.get(field, "") or ""),
+                placeholder=placeholder,
+                help=tr(help_key) if help_key else None,
+                key=f"{field}_input",
+                on_change=_save_settings_change,
+                args=("app", field, f"{field}_input", lambda value: value.strip()),
+            )
+            _set_runtime_config("app", field, value.strip())
+        comfyui_timeout = st.number_input(
+            tr("ComfyUI Timeout (seconds)"),
+            min_value=60,
+            max_value=14400,
+            value=int(app_settings.get("comfyui_timeout", comfyui.DEFAULT_TIMEOUT_SECONDS)),
+            step=60,
+            key="comfyui_timeout_input",
+            on_change=_save_settings_change,
+            args=("app", "comfyui_timeout", "comfyui_timeout_input", int),
+        )
+        _set_runtime_config("app", "comfyui_timeout", int(comfyui_timeout))
     elif provider == "openai_image":
         st.markdown(f"**{tr('OpenAI Compatible Text-to-Image')}**")
 
@@ -6287,6 +6355,8 @@ def _render_video_settings(panel, params):
                 selected_infistar_model = _render_infistar_model_selector()
             if params.video_source == "modelflare":
                 modelflare_profile = _render_modelflare_model_selector()
+            if params.video_source == "hiapi":
+                hiapi_profile = _render_hiapi_model_selector()
             if params.video_source == "jalapeno":
                 st.caption(tr("Jalapeno Cloud Video Help"))
                 snapshot = config.snapshot_config_with_pending(config.app)
@@ -6395,6 +6465,8 @@ def _render_video_settings(panel, params):
                 (tr("Portrait"), VideoAspect.portrait.value),
                 (tr("Landscape"), VideoAspect.landscape.value),
             ]
+            if params.video_source == "hiapi" and hiapi_profile.supports_square:
+                video_aspect_ratios.append((tr("Square"), VideoAspect.square.value))
             if loomloom_video_capability is not None:
                 ratio_labels = {value: label for label, value in video_aspect_ratios}
                 video_aspect_ratios = [
@@ -6475,6 +6547,13 @@ def _render_video_settings(panel, params):
                 )
                 _set_runtime_config("ui", "image_motion", params.image_motion.value)
 
+            if params.video_source == "comfyui":
+                params.draft = st.checkbox(
+                    tr("Draft (placeholder cards)"),
+                    key="comfyui_draft_checkbox",
+                    help=tr("Draft Help"),
+                )
+
             # MiniMax H3 的远端时长范围是 4～15 秒。选择秘塔时使用完整能力
             # 范围，既避免 2/3 秒被按 4 秒计费，也让 WebUI 与 CLI、服务层一致。
             if params.video_source == "infistar":
@@ -6483,6 +6562,8 @@ def _render_video_settings(panel, params):
             elif params.video_source == "modelflare":
                 default_profile = modelflare_video.MODELS[modelflare_video.DEFAULT_MODEL]
                 video_clip_durations = [(modelflare_profile or default_profile).seconds]
+            elif params.video_source == "hiapi":
+                video_clip_durations = [hiapi_profile.seconds]
             elif params.video_source == "metaso_minimax":
                 video_clip_durations = list(
                     range(
@@ -6634,6 +6715,8 @@ def _render_video_settings(panel, params):
                 st.checkbox(tr("Confirm Jalapeno Cloud Charge"), key="jalapeno_confirm_charge")
             if params.video_source == "modelflare":
                 _render_modelflare_charge_confirmation(params)
+            if params.video_source == "hiapi":
+                _render_hiapi_charge_confirmation(params)
             if params.video_source == "ofox":
                 _render_ofox_video_settings(params)
             if params.video_source == "metaso_minimax":
@@ -6833,6 +6916,59 @@ def _render_infistar_model_selector():
         if model == "MiniMax-H3":
             st.info(tr("Infistar MiniMax Landscape Help"))
     return model
+
+
+def _render_hiapi_provider_settings(settings):
+    st.markdown(f"**{tr('HiAPI AI Video')}**")
+    st.caption(tr("HiAPI Video Key Help"))
+    config_key = "hiapi_video_api_key"
+    widget_key = f"{config_key}_input"
+    key = st.text_input(
+        tr("HiAPI Video API Key"), value=str(settings.get(config_key) or ""),
+        type="password", key=widget_key, on_change=_save_settings_change,
+        args=("app", config_key, widget_key, str.strip),
+    )
+    _set_runtime_config("app", config_key, key.strip())
+
+
+def _render_hiapi_model_selector():
+    configured = hiapi_video.configured_model(config.snapshot_config_with_pending(config.app))
+    options = list(hiapi_video.MODELS)
+    if configured not in options:
+        options.append(configured)
+        st.error(tr("Unsupported HiAPI text-to-video model"))
+    key = "hiapi_video_model_select"
+    model = stable_selectbox(
+        tr("HiAPI Video Model"), options=options, default_value=configured, key=key,
+        format_func=lambda value: hiapi_video.MODELS[value].label if value in hiapi_video.MODELS else value,
+        on_change=_save_settings_change,
+        args=("app", "hiapi_video_model", localized_widget_key(key), str),
+    )
+    _set_runtime_config("app", "hiapi_video_model", model)
+    profile = hiapi_video.MODELS.get(model, hiapi_video.MODELS[hiapi_video.DEFAULT_MODEL])
+    st.caption(tr("HiAPI Video Specification").format(
+        seconds=profile.seconds, resolution=profile.resolution, models_url=hiapi_video.MODELS_URL,
+    ))
+    return profile
+
+
+def _hiapi_charge_scope(settings, params):
+    return (settings.charge_signature(), params.video_aspect, params.video_clip_duration,
+            params.video_count, params.video_clip_speed)
+
+
+def _render_hiapi_charge_confirmation(params):
+    try:
+        settings = hiapi_video.video_settings(config.snapshot_config_with_pending(config.app))
+    except hiapi_video.HiAPIVideoError as exc:
+        st.session_state["hiapi_confirm_charge"] = False
+        st.caption(tr(str(exc)))
+        return
+    scope = _hiapi_charge_scope(settings, params)
+    if st.session_state.get("hiapi_charge_scope") != scope:
+        st.session_state["hiapi_confirm_charge"] = False
+        st.session_state["hiapi_charge_scope"] = scope
+    st.checkbox(tr("Confirm HiAPI Charge"), key="hiapi_confirm_charge")
 
 
 def _render_modelflare_provider_settings():
@@ -9579,6 +9715,21 @@ def _render_generation_controls(
                 st.error(str(exc))
                 st.stop()
 
+        hiapi_video_settings = None
+        if params.video_source == "hiapi":
+            try:
+                snapshot = config.snapshot_config_with_pending(config.app)
+                hiapi_video_settings = hiapi_video.video_settings(snapshot)
+                hiapi_video.validate_aspect(hiapi_video_settings.model, params.video_aspect)
+                if (not st.session_state.get("hiapi_confirm_charge", False)
+                        or st.session_state.get("hiapi_charge_scope")
+                        != _hiapi_charge_scope(hiapi_video_settings, params)):
+                    raise hiapi_video.HiAPIVideoError("Confirm HiAPI Charge Required")
+            except hiapi_video.HiAPIVideoError as exc:
+                _remove_active_generation_task(task_id)
+                st.error(tr(str(exc)))
+                st.stop()
+
         modelflare_charge_signature = None
         if params.video_source == "modelflare":
             snapshot = config.snapshot_config_with_pending(config.app)
@@ -9669,6 +9820,22 @@ def _render_generation_controls(
                 _remove_active_generation_task(task_id)
                 st.error(tr(error.key).format(**error.params))
                 st.stop()
+
+        if params.video_source == "comfyui":
+            stored_shots = st.session_state.get("restored_scene_prompts")
+            last_draft = st.session_state.get("last_comfyui_draft_task")
+            if stored_shots is None and last_draft:
+                # Unticking Draft and generating again renders the shots the draft showed.
+                stored_shots = _draft_scene_prompts_state(
+                    _safe_load_task_script(os.path.join(utils.task_dir(), last_draft))
+                )
+            params.scene_prompts = _pinned_scene_prompts(stored_shots, params.video_script)
+        if params.video_source == "comfyui" and not params.draft and not comfyui.is_enabled(
+            config.snapshot_config_with_pending(config.app)
+        ):
+            _remove_active_generation_task(task_id)
+            st.error(tr("Please set the ComfyUI workflow path in Settings"))
+            st.stop()
 
         if params.video_source == "openai_image" and not material.is_openai_image_enabled(
             config.snapshot_config_with_pending(config.app)
@@ -9892,6 +10059,8 @@ def _render_generation_controls(
                    if aigei_charge_signature is not None else {}),
                 **({"modelflare_charge_signature": modelflare_charge_signature}
                    if modelflare_charge_signature is not None else {}),
+                **({"hiapi_video_settings": hiapi_video_settings}
+                   if hiapi_video_settings is not None else {}),
             )
             if loomloom_video_request is not None:
                 # 一个报价只允许提交一次。后台请求自带稳定幂等 ID；提交成功后
@@ -9911,6 +10080,10 @@ def _render_generation_controls(
             _add_active_generation_task(task_id, subject=params.video_subject)
         st.session_state["current_generation_task_id"] = task_id
         st.query_params["generation_task"] = task_id
+        if params.video_source == "comfyui" and params.draft:
+            # The newest draft's shots now win over an older restored task's.
+            st.session_state["last_comfyui_draft_task"] = task_id
+            st.session_state["restored_scene_prompts"] = None
         logger.info(f"WebUI generation task submitted: task_id={task_id}")
         if webui_task.is_generation_active(task_id):
             st.rerun()

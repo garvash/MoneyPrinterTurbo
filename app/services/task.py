@@ -23,9 +23,11 @@ from app.services import (
     aigei,
     codex_image,
     codex_oauth,
+    comfyui,
     elevenlabs_music,
     generation_progress,
     infistar_video,
+    hiapi_video,
     jalapeno_video,
     modelflare_video,
     llm,
@@ -114,7 +116,7 @@ _SUPPORTED_VIDEO_SOURCES = frozenset({
     "pexels", "pixabay", "coverr", "aigei", "local", "wavespeed",
     "volcengine_seedance", "ofox", "metaso_minimax", "muapi", "useapi",
     "loomloom", "openai_image", "codex_image", "useapi_image", "infistar",
-    "jalapeno", "modelflare",
+    "jalapeno", "modelflare", "hiapi", "comfyui",
 })
 
 
@@ -842,6 +844,8 @@ def get_video_materials(
     loomloom_video_request: loomloom.LoomLoomConfirmedVideoRequest | None = None,
     jalapeno_video_endpoint: volcengine_seedance.SeedanceEndpoint | None = None,
     codex_image_context: codex_image.CodexImageContext | None = None,
+    video_script: str = "",
+    hiapi_video_settings: hiapi_video.VideoSettings | None = None,
 ):
     if params.video_source == "local":
         logger.info("\n\n## preprocess local materials")
@@ -922,6 +926,45 @@ def get_video_materials(
             return None
     else:
         logger.info(f"\n\n## downloading videos from {params.video_source}")
+        pinned_prompts = [p.strip() for p in params.scene_prompts or [] if p.strip()]
+        if params.video_source == "comfyui" and pinned_prompts:
+            # A rerun of a draft renders exactly the shots the draft showed.
+            video_terms = pinned_prompts
+        elif params.video_source == "comfyui" and video_script:
+            # One described shot per clip-length of narration, in script order,
+            # so generated clips tell the script's story instead of looping keywords.
+            scene_count = max(
+                1, math.ceil(audio_duration * params.video_count / max(1, params.video_clip_duration))
+            )
+            scene_prompts = llm.generate_terms(
+                video_subject=params.video_subject,
+                video_script=video_script,
+                amount=scene_count,
+                scene_prompts=True,
+            )
+            if scene_prompts:
+                # Saved with the task so "Regenerate Task" reuses these shots.
+                params.scene_prompts = scene_prompts
+                save_script_data(task_id, video_script, video_terms, params)
+                video_terms = scene_prompts
+            else:
+                logger.warning("scene prompt generation failed; sending search terms to ComfyUI")
+        if params.video_source == "comfyui" and params.draft:
+            # Placeholder cards check story and pacing in seconds, without ComfyUI.
+            try:
+                return material.render_comfyui_draft(
+                    task_id=task_id,
+                    prompts=video_terms,
+                    video_aspect=params.video_aspect,
+                    clip_duration=params.video_clip_duration,
+                    audio_duration=audio_duration * params.video_count,
+                    font_path=file_security.resolve_path_within_directory(
+                        utils.font_dir(), params.font_name or "STHeitiMedium.ttc"
+                    ),
+                )
+            except Exception as exc:
+                _mark_task_failed(task_id, "materials", f"draft render failed: {exc}")
+                return None
         generation_options = (
             {"jalapeno_video_endpoint": jalapeno_video_endpoint}
             if params.video_source == "jalapeno" and jalapeno_video_endpoint is not None
@@ -929,6 +972,8 @@ def get_video_materials(
         )
         if params.video_source == "codex_image":
             generation_options["codex_image_context"] = codex_image_context
+        if params.video_source == "hiapi" and hiapi_video_settings is not None:
+            generation_options["hiapi_video_settings"] = hiapi_video_settings
         # 顺序匹配模式只在用户显式开启时生效。这里强制素材下载按关键词顺序
         # 轮询，避免某个早期关键词下载太多素材，把后续脚本主题挤出最终时间线。
         try:
@@ -1037,6 +1082,15 @@ def get_video_materials(
             _mark_task_failed(
                 task_id, "materials", str(exc),
                 details={"modelflare_task_id": exc.task_id} if exc.task_id else None,
+            )
+            return None
+        except comfyui.ComfyUIError as exc:
+            _mark_task_failed(task_id, "materials", str(exc))
+            return None
+        except hiapi_video.HiAPIVideoError as exc:
+            _mark_task_failed(
+                task_id, "materials", str(exc),
+                details={"hiapi_task_id": exc.task_id} if exc.task_id else None,
             )
             return None
         except muapi.MuAPIError as exc:
@@ -1157,15 +1211,15 @@ def generate_final_videos(
             warnings=warnings,
         )
     allocate_batch_materials = params.video_count > 1 and params.video_source in {
-        "pexels", "pixabay", "coverr", "aigei", "local", "modelflare",
+        "pexels", "pixabay", "coverr", "aigei", "local", "modelflare", "hiapi",
     }
     source_usage = {}
     material_selections = []
-    # Modelflare 每个提示词只生成一段，顺序批次按下载顺序分配未用素材。
+    # Modelflare 和 HiAPI 每个提示词只生成一段，顺序批次按下载顺序分配未用素材。
     source_groups = (
         _get_material_source_groups(task_id, downloaded_videos)
         if (allocate_batch_materials and params.match_materials_to_script
-            and params.video_source not in {"local", "modelflare"})
+            and params.video_source not in {"local", "modelflare", "hiapi"})
         else {}
     )
     video_music_provider = _VIDEO_MUSIC_PROVIDERS.get(params.bgm_type)
@@ -1174,7 +1228,7 @@ def generate_final_videos(
         and bgm_service.should_use_bgm(params.bgm_type, params.bgm_volume)
     )
     # Matching preserves keyword order; batch allocation varies each keyword's candidates.
-    if params.match_materials_to_script:
+    if params.match_materials_to_script or params.video_source == "comfyui":
         video_concat_mode = VideoConcatMode.sequential
     elif params.video_count == 1:
         video_concat_mode = params.video_concat_mode
@@ -1693,6 +1747,7 @@ def _run_pipeline(
     voxcpm_prompt_text: str = "",
     jalapeno_video_endpoint: volcengine_seedance.SeedanceEndpoint | None = None,
     codex_image_context: codex_image.CodexImageContext | None = None,
+    hiapi_video_settings: hiapi_video.VideoSettings | None = None,
 ):
     logger.info(f"start task: {task_id}, stop_at: {stop_at}")
     sm.state.update_task(
@@ -1777,6 +1832,13 @@ def _run_pipeline(
         except modelflare_video.ModelflareVideoError as exc:
             return _mark_task_failed(task_id, "preflight", str(exc))
 
+    if stop_at in {"materials", "video"} and params.video_source == "hiapi":
+        try:
+            hiapi_video_settings = hiapi_video_settings or hiapi_video.video_settings()
+            hiapi_video.validate_aspect(hiapi_video_settings.model, params.video_aspect)
+        except hiapi_video.HiAPIVideoError as exc:
+            return _mark_task_failed(task_id, "preflight", str(exc))
+
     if (
         stop_at in {"materials", "video"}
         and params.video_source == "ofox"
@@ -1845,6 +1907,18 @@ def _run_pipeline(
             "OpenAI image source requires openai_image_base_url and "
             "openai_image_model in config.toml (openai_image_api_keys is "
             "optional for local gateways that need no auth)",
+        )
+
+    if (
+        stop_at in {"materials", "video"}
+        and params.video_source == "comfyui"
+        and not params.draft  # a draft draws cards and never calls ComfyUI
+        and not comfyui.is_enabled(config.snapshot_config_with_pending(config.app))
+    ):
+        return _mark_task_failed(
+            task_id,
+            "preflight",
+            "ComfyUI source requires comfyui_workflow_path in config.toml",
         )
 
     # 只有完整成片流程需要视频配乐供应商。尽早阻止缺少 Key 的完整任务，避免
@@ -2026,17 +2100,26 @@ def _run_pipeline(
     sm.state.update_task(task_id, state=const.TASK_STATE_PROCESSING, progress=40)
 
     generation_progress.stage("materials")
+    material_audio_duration = audio_duration
+    if params.video_source == "hiapi":
+        # 任务汇报保留原音频时长契约。按秒计费的素材选购使用成片实际读取的时长。
+        measured_duration = voice.get_audio_duration(audio_file)
+        if math.isfinite(measured_duration) and measured_duration > 0:
+            material_audio_duration = measured_duration
     # 5. Get video materials
     downloaded_videos = get_video_materials(
         task_id,
         params,
         video_terms,
-        audio_duration,
+        material_audio_duration,
         loomloom_video_request=loomloom_video_request,
+        video_script=video_script,
         **({"codex_image_context": codex_image_context}
            if codex_image_context is not None else {}),
         **({"jalapeno_video_endpoint": jalapeno_video_endpoint}
            if jalapeno_video_endpoint is not None else {}),
+        **({"hiapi_video_settings": hiapi_video_settings}
+           if hiapi_video_settings is not None else {}),
     )
     if not downloaded_videos:
         return _mark_task_failed(
@@ -2169,6 +2252,7 @@ def start(
     voxcpm_prompt_text: str = "",
     jalapeno_video_endpoint: volcengine_seedance.SeedanceEndpoint | None = None,
     codex_image_context: codex_image.CodexImageContext | None = None,
+    hiapi_video_settings: hiapi_video.VideoSettings | None = None,
 ):
     """
     执行任务流水线，并确保未预期异常也会转换成可查询的失败状态。
@@ -2192,6 +2276,8 @@ def start(
                    if codex_image_context is not None else {}),
                 **({"jalapeno_video_endpoint": jalapeno_video_endpoint}
                    if jalapeno_video_endpoint is not None else {}),
+                **({"hiapi_video_settings": hiapi_video_settings}
+                   if hiapi_video_settings is not None else {}),
             )
         except Exception as exc:
             logger.exception(

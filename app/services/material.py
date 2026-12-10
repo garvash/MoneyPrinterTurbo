@@ -29,8 +29,10 @@ from app.models.schema import ImageMotion, MaterialInfo, VideoAspect, VideoConca
 from app.services import (
     aigei,
     codex_image,
+    comfyui,
     generation_progress,
     infistar_video,
+    hiapi_video,
     jalapeno_video,
     material_cache,
     material_upload,
@@ -159,7 +161,7 @@ def _material_source_record(item: MaterialInfo, local_path: str) -> dict[str, An
     record: dict[str, Any] = {
         "provider": str(item.provider or source.get("provider") or ""),
         "local_file": Path(local_path).name,
-        "duration": int(item.duration),
+        "duration": item.duration,
     }
 
     search_term = source.get("search_term")
@@ -2599,6 +2601,7 @@ def download_videos(
     image_motion: ImageMotion = ImageMotion.zoom,
     jalapeno_video_endpoint: volcengine_seedance.SeedanceEndpoint | None = None,
     codex_image_context=None,
+    hiapi_video_settings: hiapi_video.VideoSettings | None = None,
 ) -> List[str]:
     """
     搜索并下载覆盖配音时长所需的素材，返回本地文件路径。
@@ -2660,6 +2663,17 @@ def download_videos(
             audio_duration=audio_duration, max_clip_duration=max_clip_duration,
             generate_video=infistar_video.generate_video,
             error_type=infistar_video.InfistarVideoError, label="Infistar",
+        )
+    if source == "hiapi":
+        settings = hiapi_video_settings or hiapi_video.video_settings()
+        # 本地可发现的参数错误要在第一段付费提交之前处理。
+        prompts = [hiapi_video.prepare_prompt(settings.model, term) for term in search_terms]
+        return _download_paid_content_on_demand(
+            task_id=task_id, search_terms=prompts, video_aspect=video_aspect,
+            audio_duration=audio_duration, max_clip_duration=max_clip_duration,
+            generate_video=partial(hiapi_video.generate_video, settings=settings),
+            error_type=hiapi_video.HiAPIVideoError, label="HiAPI",
+            clip_speed=clip_speed,
         )
     if source == "modelflare":
         return _download_paid_content_on_demand(
@@ -2737,6 +2751,16 @@ def download_videos(
             task_id=task_id,
             search_terms=search_terms,
             video_aspect=video_aspect,
+            audio_duration=audio_duration,
+            max_clip_duration=max_clip_duration,
+            material_directory=material_directory,
+        )
+    if source == "comfyui":
+        # Local generation costs GPU time, not money, but each clip still takes
+        # minutes: generate scene by scene and stop once the voiceover is covered.
+        return _download_videos_comfyui_on_demand(
+            task_id=task_id,
+            search_terms=search_terms,
             audio_duration=audio_duration,
             max_clip_duration=max_clip_duration,
             material_directory=material_directory,
@@ -2982,6 +3006,89 @@ def _download_videos_wavespeed_on_demand(
     logger.success(f"generated and downloaded {len(video_paths)} videos")
     _persist_material_sources(task_id, material_sources)
     return video_paths
+
+
+def _download_videos_comfyui_on_demand(
+    *,
+    task_id: str,
+    search_terms: List[str],
+    audio_duration: float,
+    max_clip_duration: int,
+    material_directory: str,
+) -> List[str]:
+    """Generate clips on the local ComfyUI one script keyword at a time.
+
+    A failed job skips its keyword; an unreachable or misconfigured ComfyUI
+    stops the task, because every later keyword would fail the same way.
+    """
+    video_paths: List[str] = []
+    material_sources: list[dict[str, Any]] = []
+    total_duration = 0.0
+    chain_frames = comfyui.uses_first_frame()
+    first_frame = ""
+    try:
+        for search_term in search_terms:
+            if total_duration >= audio_duration:
+                break
+            continues, prompt = comfyui.split_shot(search_term)
+            if not continues:
+                # A story cut starts fresh, even if the clip before it failed.
+                first_frame = ""
+            video_url = comfyui.generate_video(prompt, first_frame=first_frame)
+            if not video_url:
+                continue
+            saved_video_path = _save_generated_video_with_retry(
+                video_url, material_directory, "comfyui"
+            )
+            if not saved_video_path:
+                continue
+            item = MaterialInfo()
+            item.provider = "comfyui"
+            item.url = video_url
+            item.duration = _get_downloaded_video_duration(saved_video_path)
+            item.source_info = {"provider": "comfyui", "search_term": search_term}
+            logger.info(f"video saved: {saved_video_path}")
+            video_paths.append(saved_video_path)
+            material_sources.append(_material_source_record(item, saved_video_path))
+            total_duration += min(max_clip_duration, item.duration)
+            if chain_frames:
+                # A next clip tagged [CONTINUE] starts where this one ends.
+                first_frame = comfyui.extract_last_frame(saved_video_path)
+    finally:
+        _persist_material_sources(task_id, material_sources)
+    logger.success(f"generated and downloaded {len(video_paths)} comfyui videos")
+    return video_paths
+
+
+def render_comfyui_draft(
+    *,
+    task_id: str,
+    prompts: List[str],
+    video_aspect: VideoAspect,
+    clip_duration: int,
+    audio_duration: float,
+    font_path: str,
+) -> List[str]:
+    """Render one placeholder card clip per shot, as long as a ComfyUI clip would be.
+
+    Cards stop once the narration is covered, the same rule as the ComfyUI loop,
+    so the draft's pacing and drift match the full render.
+    """
+    shot_count = min(len(prompts), max(1, math.ceil(audio_duration / max(1, clip_duration))))
+    card_dir = os.path.join(utils.task_dir(task_id), "draft_cards")
+    os.makedirs(card_dir, exist_ok=True)
+    size = VideoAspect(video_aspect).to_resolution()
+    paths = []
+    for index, prompt in enumerate(prompts[:shot_count], start=1):
+        card = comfyui.draft_card(
+            os.path.join(card_dir, f"shot-{index:03d}.png"),
+            index=index, total=shot_count, prompt=prompt, size=size, font_path=font_path,
+        )
+        paths.append(
+            video.render_image_zoom_video(card, clip_duration, image_motion=ImageMotion.static)
+        )
+    logger.success(f"rendered {len(paths)} comfyui draft cards")
+    return paths
 
 
 def _download_videos_seedance_on_demand(
