@@ -1149,13 +1149,23 @@ def generate_terms(
             "prompt N must show what the narrator says in part N of the script.\n"
             "7. start each prompt with [CONTINUE] if it carries on the previous "
             "shot's action in the same place and moment, or [CUT] if the story "
-            "moves to a new place, time or subject. The first prompt starts with [CUT]."
+            "moves to a new place, time or subject. The first prompt starts with [CUT].\n"
+            # The video model continues from the previous shot's last frame and takes the
+            # subject's direction from it: a reframe makes it move the subject to fit the
+            # new framing, which can reverse its travel, and a named direction fights it.
+            "8. a [CONTINUE] prompt keeps the same camera angle and framing as the "
+            "previous shot (a slow camera move is fine, a jump to a new framing is not) "
+            "and does not name a new direction of travel: the subject simply carries on. "
+            "To change the camera angle or framing, start a [CUT] instead.\n"
+            "9. use as few [CUT]s as the narration allows: keep one camera angle and "
+            "continue it across consecutive parts of the narration, and cut only when the "
+            "story moves to a new place, time or subject, not to vary the shot."
         )
         output_example = json.dumps([
-            "[CUT] A young woman in a grey hoodie wakes in a dim apartment as a smoke "
-            "alarm flashes red, slow push-in, cinematic lighting.",
-            "[CONTINUE] The same young woman in a grey hoodie presses the back of her "
-            "hand against the apartment door, close-up, tense, cinematic lighting.",
+            "[CUT] A young woman in a grey hoodie hurries through a dim apartment hallway "
+            "as a smoke alarm flashes red, low front shot, cinematic lighting.",
+            "[CONTINUE] The same young woman in a grey hoodie carries on and stops at the "
+            "apartment door, same low front shot, tense, cinematic lighting.",
         ][:amount])
     elif match_script_order:
         goal = (

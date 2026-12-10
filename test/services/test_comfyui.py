@@ -192,6 +192,12 @@ def test_scene_prompt_mode_asks_for_described_shots_in_script_order(monkeypatch)
     assert "Scene Prompt Writer" in sent["prompt"]
     assert "same order as the script narration" in sent["prompt"]
     assert "[CONTINUE]" in sent["prompt"] and "[CUT]" in sent["prompt"]
+    # A [CONTINUE] that reframes, or names a direction, makes the video model
+    # move the subject against the direction its first frame already set.
+    assert "same camera angle and framing" in sent["prompt"]
+    assert "does not name a new direction of travel" in sent["prompt"]
+    assert "left to right" not in sent["prompt"]
+    assert "as few [CUT]s as the narration allows" in sent["prompt"]
     assert "1-3 words" not in sent["prompt"]
     assert "Search terms stay untouched here." in sent["prompt"]
 
