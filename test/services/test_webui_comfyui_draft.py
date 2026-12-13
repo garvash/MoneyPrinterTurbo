@@ -1,25 +1,14 @@
-import ast
 import json
 from pathlib import Path
 
+from webui.features.tasks.restore_state import (
+    draft_scene_prompts_state,
+    pinned_scene_prompts as pinned,
+    restored_scene_prompts_state as restored_state,
+)
+from webui.features.tasks.storyboard_panel import _refresh_seconds
+
 ROOT_DIR = Path(__file__).parent.parent.parent
-WEBUI_MAIN = ROOT_DIR / "webui" / "Main.py"
-HELPERS = {"_restored_scene_prompts_state", "_pinned_scene_prompts", "_draft_scene_prompts_state",
-           "_storyboard_refresh_seconds"}
-
-
-def _load_helpers():
-    # Importing Main.py renders the whole page; compile only the pure helpers.
-    tree = ast.parse(WEBUI_MAIN.read_text(encoding="utf-8"))
-    nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in HELPERS]
-    namespace = {}
-    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(WEBUI_MAIN), "exec"), namespace)
-    return namespace
-
-
-HELPERS_NS = _load_helpers()
-restored_state = HELPERS_NS["_restored_scene_prompts_state"]
-pinned = HELPERS_NS["_pinned_scene_prompts"]
 
 
 def test_restored_scene_prompts_apply_only_while_the_script_is_unchanged():
@@ -42,7 +31,7 @@ def test_every_locale_translates_the_draft_strings():
 
 
 def test_a_finished_draft_pins_its_shots_for_the_next_generate():
-    draft_state = HELPERS_NS["_draft_scene_prompts_state"]
+    draft_state = draft_scene_prompts_state
     stored = draft_state({"script": "s", "params": {"video_script": "", "scene_prompts": ["[CUT] a"]}})
     assert pinned(stored, "s") == ["[CUT] a"]
     assert draft_state({}) is None
@@ -74,6 +63,6 @@ def test_restored_state_carries_the_story_plan():
 
 def test_storyboard_polls_only_while_an_action_runs():
     # Every refresh re-sends each shot's clip, so an idle dialog must not poll.
-    refresh = HELPERS_NS["_storyboard_refresh_seconds"]
+    refresh = _refresh_seconds
     assert refresh(True) == 2
     assert refresh(False) is None
