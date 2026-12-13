@@ -331,6 +331,8 @@
     "Local ComfyUI Video": "Local ComfyUI Video",
     "Draft (placeholder cards)": "Entwurf (Platzhalterkarten)",
     "Draft Help": "Rendert das ganze Video mit einer Karte pro Einstellung statt ComfyUI-Clips, um Handlung und Tempo in Sekunden zu prüfen. Erzeuge die Aufgabe danach ohne Entwurf neu, um dieselben Einstellungen zu rendern.",
+    "Trial (low resolution)": "Probelauf (niedrige Auflösung)",
+    "Trial Help": "Rendert echte ComfyUI-Clips in niedriger Auflösung, um Handlung und Bewegung schnell zu prüfen. Jeder Auftrag legt MoneyPrinterTurbo_job.json neben seine Clips im Ausgabeordner von ComfyUI: Importiere die Datei unter Einstellungsvorlage, deaktiviere Probelauf und erzeuge, um denselben Auftrag in voller Auflösung zu rendern.",
     "Continuous Story": "Durchgehende Geschichte",
     "Continuous Story Help": "Ein Motiv in ununterbrochener Bewegung durch das ganze Video, gefilmt von einer mitfahrenden Kamera. Jedes fertige Video erhält ein Storyboard, in dem du misslungene Clips neu erstellen kannst.",
     "Storyboard": "Storyboard",

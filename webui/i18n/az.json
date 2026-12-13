@@ -323,6 +323,8 @@
     "Local ComfyUI Video": "Local ComfyUI Video",
     "Draft (placeholder cards)": "Qaralama (yer tutan kartlar)",
     "Draft Help": "ComfyUI klipləri əvəzinə hər çəkiliş üçün bir kartla bütün videonu hazırlayır, hekayəni və tempi saniyələr ərzində yoxlamaq üçün. Eyni çəkilişləri hazırlamaq üçün tapşırığı Qaralama söndürülmüş halda yenidən yaradın.",
+    "Trial (low resolution)": "Sınaq (aşağı təsvir ölçüsü)",
+    "Trial Help": "Hekayəni və hərəkəti tez yoxlamaq üçün real ComfyUI kliplərini aşağı təsvir ölçüsündə yaradır. Hər iş ComfyUI çıxış qovluğunda kliplərinin yanında MoneyPrinterTurbo_job.json saxlayır: onu Hazır parametrlər dəsti bölməsində idxal edin, Sınaq seçimini götürün və eyni işi tam təsvir ölçüsündə yaratmaq üçün generasiya edin.",
     "Continuous Story": "Fasiləsiz hekayə",
     "Continuous Story Help": "Bütün video boyunca dayanmadan hərəkət edən bir subyekt, onunla birlikdə hərəkət edən kamera ilə çəkilir. Hər hazır videonun pis klipləri yenidən yarada biləcəyin storibordu var.",
     "Storyboard": "Storibord",

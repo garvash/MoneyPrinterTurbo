@@ -567,3 +567,99 @@ def test_continuous_task_replans_when_the_supplied_plan_is_malformed():
     params, planner, _, download, _ = _continuous_task(story_plan=bad)
     assert planner.call_count == 1
     assert download.call_args.kwargs["search_terms"] == compose_prompts(STORY_PLAN)
+
+
+# The conftest stubs save_job_file for every test; this keeps the real one to test it.
+_REAL_SAVE_JOB_FILE = comfyui.save_job_file
+
+
+def test_a_clip_is_saved_as_shot_n_of_x_in_the_task_folder():
+    workflow = comfyui.load_workflow("x", save_as=comfyui.clip_name("t1", 3, 12))
+    assert workflow["2"]["inputs"]["filename_prefix"] == "MoneyPrinterTurbo/t1/MoneyPrinterTurbo_03of12"
+
+
+def test_trial_lowers_megapixels_and_literal_sizes_but_not_links(workflow_file):
+    workflow_file.write_text(json.dumps({
+        "1": {"class_type": "V", "inputs": {"prompt": "{{prompt}}", "width": ["7", 0], "height": ["7", 1]}},
+        "7": {"class_type": "ResolutionSelector", "inputs": {"megapixels": 0.4}},
+        "8": {"class_type": "EmptyLatent", "inputs": {"width": 1088, "height": 1920}},
+    }), encoding="utf-8")
+    workflow = comfyui.load_workflow("x", trial=True)
+    assert workflow["7"]["inputs"]["megapixels"] == comfyui.TRIAL_MEGAPIXELS
+    assert workflow["1"]["inputs"]["width"] == ["7", 0]
+    width, height = workflow["8"]["inputs"]["width"], workflow["8"]["inputs"]["height"]
+    assert width % 32 == 0 and height % 32 == 0
+    assert width * height <= comfyui.TRIAL_MEGAPIXELS * 1_000_000
+    assert comfyui.load_workflow("x")["7"]["inputs"]["megapixels"] == 0.4
+
+
+def test_job_file_is_uploaded_into_the_task_output_folder():
+    with patch.object(comfyui.requests, "post", return_value=SimpleNamespace(raise_for_status=lambda: None)) as post:
+        _REAL_SAVE_JOB_FILE("t1", {"schema": "s", "params": {"video_subject": "boat"}})
+    assert post.call_args.args[0] == "http://comfy.test:8188/upload/image"
+    name, data, _ = post.call_args.kwargs["files"]["image"]
+    assert name == comfyui.JOB_FILE_NAME
+    assert json.loads(data)["params"]["video_subject"] == "boat"
+    assert post.call_args.kwargs["data"] == {
+        "type": "output", "subfolder": "MoneyPrinterTurbo/t1", "overwrite": "true"}
+
+
+def test_job_file_failure_does_not_fail_the_task():
+    with patch.object(comfyui.requests, "post", side_effect=requests.ConnectionError("down")):
+        _REAL_SAVE_JOB_FILE("t1", {})
+
+
+def test_material_loop_names_each_shot_n_of_x_and_passes_trial(tmp_path):
+    with patch.object(material.comfyui, "generate_video", return_value="http://u/1") as gen, \
+            patch.object(material, "_save_generated_video_with_retry", return_value=f"{tmp_path}/1.mp4"), \
+            patch.object(material, "_get_downloaded_video_duration", return_value=5.0), \
+            patch.object(material, "_persist_material_sources"):
+        material.download_videos(
+            task_id="t1", search_terms=["a", "b"], source="comfyui",
+            audio_duration=9.0, max_clip_duration=5, comfyui_trial=True,
+        )
+    assert [c.kwargs["save_as"] for c in gen.call_args_list] == [
+        "MoneyPrinterTurbo/t1/MoneyPrinterTurbo_01of02", "MoneyPrinterTurbo/t1/MoneyPrinterTurbo_02of02"]
+    assert all(c.kwargs["trial"] is True for c in gen.call_args_list)
+
+
+def test_task_leaves_an_importable_job_file_before_rendering_clips():
+    from app.models.schema import VideoParams
+    from app.services import state as sm
+    from app.services import task as task_service
+
+    params = VideoParams(video_subject="boat", video_source="comfyui", trial=True,
+                         scene_prompts=["[CUT] A paper boat sets off."])
+    order = []
+    with (
+        patch.object(task_service.comfyui, "save_job_file",
+                     side_effect=lambda task_id, payload: order.append(("job", task_id, payload))),
+        patch.object(task_service.material, "download_videos",
+                     side_effect=lambda **kw: order.append(("clips", kw)) or ["a.mp4"]),
+        patch.object(sm.state, "update_task"),
+    ):
+        task_service.get_video_materials("t", params, [], audio_duration=5, video_script="A boat...")
+
+    (_, task_id, payload), (_, clips) = order
+    assert task_id == "t"
+    assert payload["schema"] == "moneyprinterturbo.settings-preset"
+    assert payload["params"]["video_script"] == "A boat..."
+    assert payload["params"]["trial"] is True
+    assert payload["params"]["scene_prompts"] == ["[CUT] A paper boat sets off."]
+    assert clips["comfyui_trial"] is True
+
+
+def test_a_draft_leaves_no_job_file():
+    from app.models.schema import VideoParams
+    from app.services import state as sm
+    from app.services import task as task_service
+
+    params = VideoParams(video_subject="boat", video_source="comfyui", draft=True,
+                         scene_prompts=["[CUT] A paper boat sets off."])
+    with (
+        patch.object(task_service.comfyui, "save_job_file") as save,
+        patch.object(task_service.material, "render_comfyui_draft", return_value=["d.mp4"]),
+        patch.object(sm.state, "update_task"),
+    ):
+        task_service.get_video_materials("t", params, [], audio_duration=5, video_script="A boat...")
+    save.assert_not_called()

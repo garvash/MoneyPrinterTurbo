@@ -123,6 +123,8 @@ class VideoParams(BaseModel):
     scene_prompts: Optional[List[str]] = None
     # ComfyUI: render a placeholder card per shot instead of calling ComfyUI.
     draft: bool = False
+    # ComfyUI: render real clips at a low resolution, to check a job before the full render.
+    trial: bool = False
     # ComfyUI: "continuous" plans one subject in unbroken motion and keeps a storyboard.
     story_mode: Literal["montage", "continuous"] = "montage"
     # ComfyUI continuous story: {"motions": [str], "shots": [{"take": int, "event": str}]}.

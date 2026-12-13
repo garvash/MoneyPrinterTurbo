@@ -188,6 +188,18 @@ def test_redo_from_rerenders_to_the_end_of_the_take(task, comfy):
     assert _saved(task)["shot_clips"] == ["vid-new0.mp4", "vid-new1.mp4", "vid-2.mp4"]
 
 
+def test_redo_names_the_shot_and_rewrites_the_job_file_with_the_edited_event(task, comfy):
+    storyboard.set_event("t1", 1, "A bottle cap spins past.")
+    with patch.object(storyboard.comfyui, "save_job_file") as save:
+        storyboard.redo_shot("t1", 1)
+    assert comfy.call_args.kwargs["save_as"] == "MoneyPrinterTurbo/t1/MoneyPrinterTurbo_02of03"
+    assert comfy.call_args.kwargs["trial"] is False
+    task_id, payload = save.call_args.args
+    assert task_id == "t1"
+    assert payload["params"]["video_script"] == "narration"
+    assert payload["params"]["story_plan"]["shots"][1]["event"] == "A bottle cap spins past."
+
+
 def test_redo_from_renders_a_missing_shot(task, comfy):
     payload = _saved(task)
     payload["shot_clips"] = ["vid-0.mp4", ""]

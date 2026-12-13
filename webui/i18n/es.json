@@ -323,6 +323,8 @@
     "Local ComfyUI Video": "Local ComfyUI Video",
     "Draft (placeholder cards)": "Borrador (tarjetas provisionales)",
     "Draft Help": "Renderiza el vídeo completo con una tarjeta por plano en lugar de clips de ComfyUI, para revisar la historia y el ritmo en segundos. Vuelve a generar la tarea sin Borrador para renderizar los mismos planos.",
+    "Trial (low resolution)": "Prueba (baja resolución)",
+    "Trial Help": "Renderiza clips reales de ComfyUI a baja resolución para revisar rápido la historia y el movimiento. Cada trabajo deja MoneyPrinterTurbo_job.json junto a sus clips en la carpeta de salida de ComfyUI: impórtalo en Preajuste de configuración, desmarca Prueba y genera para renderizar el mismo trabajo a resolución completa.",
     "Continuous Story": "Historia continua",
     "Continuous Story Help": "Un sujeto en movimiento ininterrumpido durante todo el vídeo, filmado por una cámara que lo acompaña. Cada vídeo terminado tiene un guion gráfico donde puedes rehacer los clips malos.",
     "Storyboard": "Guion gráfico",

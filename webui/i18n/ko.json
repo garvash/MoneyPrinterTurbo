@@ -323,6 +323,8 @@
     "Local ComfyUI Video": "Local ComfyUI Video",
     "Draft (placeholder cards)": "초안 (자리표시 카드)",
     "Draft Help": "ComfyUI 클립 대신 장면마다 카드 한 장으로 전체 영상을 만들어 몇 초 만에 이야기와 속도를 확인합니다. 초안을 끄고 작업을 다시 생성하면 같은 장면이 렌더링됩니다.",
+    "Trial (low resolution)": "시험 렌더 (저해상도)",
+    "Trial Help": "실제 ComfyUI 클립을 저해상도로 렌더링해 스토리와 움직임을 빠르게 확인합니다. 각 작업은 ComfyUI 출력 폴더의 클립 옆에 MoneyPrinterTurbo_job.json을 남깁니다. 설정 프리셋에서 이 파일을 가져오고 시험 렌더를 해제한 뒤 생성하면 같은 작업을 전체 해상도로 렌더링합니다.",
     "Continuous Story": "연속 스토리",
     "Continuous Story Help": "영상 전체에서 하나의 피사체가 멈추지 않고 움직이며, 카메라가 함께 이동하며 촬영합니다. 완성된 영상마다 스토리보드가 있어 마음에 들지 않는 클립을 다시 만들 수 있습니다.",
     "Storyboard": "스토리보드",

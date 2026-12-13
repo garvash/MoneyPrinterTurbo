@@ -323,6 +323,8 @@
     "Local ComfyUI Video": "Local ComfyUI Video",
     "Draft (placeholder cards)": "Bozza (schede segnaposto)",
     "Draft Help": "Genera il video completo con una scheda per inquadratura invece delle clip ComfyUI, per controllare storia e ritmo in pochi secondi. Rigenera l'attività senza Bozza per renderizzare le stesse inquadrature.",
+    "Trial (low resolution)": "Prova (bassa risoluzione)",
+    "Trial Help": "Genera clip ComfyUI reali a bassa risoluzione per controllare rapidamente storia e movimento. Ogni lavoro lascia MoneyPrinterTurbo_job.json accanto alle sue clip nella cartella di output di ComfyUI: importalo in Preset delle impostazioni, deseleziona Prova e genera per rendere lo stesso lavoro a piena risoluzione.",
     "Continuous Story": "Storia continua",
     "Continuous Story Help": "Un soggetto in movimento ininterrotto per tutto il video, ripreso da una camera che lo segue. Ogni video finito ha uno storyboard dove rifare le clip venute male.",
     "Storyboard": "Storyboard",

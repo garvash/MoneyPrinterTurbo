@@ -443,6 +443,8 @@
     "Local ComfyUI Video": "Local ComfyUI Video",
     "Draft (placeholder cards)": "Draft (placeholder cards)",
     "Draft Help": "Renders the full video with a card per shot instead of ComfyUI clips, to check story and pacing in seconds. Regenerate the task with Draft off to render the same shots.",
+    "Trial (low resolution)": "Trial (low resolution)",
+    "Trial Help": "Renders real ComfyUI clips at a low resolution, to check the story and motion quickly. Each job leaves MoneyPrinterTurbo_job.json next to its clips in ComfyUI's output folder: import it under Settings Preset, untick Trial and generate to render the same job at full resolution.",
     "Continuous Story": "Continuous story",
     "Continuous Story Help": "One subject in unbroken motion through the whole video, filmed by a camera moving with it. Each finished video gets a storyboard where you can redo bad clips.",
     "Storyboard": "Storyboard",

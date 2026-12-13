@@ -323,6 +323,8 @@
     "Local ComfyUI Video": "Local ComfyUI Video",
     "Draft (placeholder cards)": "Draf (kartu sementara)",
     "Draft Help": "Merender video lengkap dengan satu kartu per adegan alih-alih klip ComfyUI, untuk memeriksa cerita dan tempo dalam hitungan detik. Buat ulang tugas dengan Draf nonaktif untuk merender adegan yang sama.",
+    "Trial (low resolution)": "Uji coba (resolusi rendah)",
+    "Trial Help": "Merender klip ComfyUI sungguhan pada resolusi rendah untuk memeriksa cerita dan gerakan dengan cepat. Setiap tugas meninggalkan MoneyPrinterTurbo_job.json di samping klipnya di folder output ComfyUI: impor file itu di Preset Pengaturan, hapus centang Uji coba, lalu buat untuk merender tugas yang sama pada resolusi penuh.",
     "Continuous Story": "Cerita bersambung",
     "Continuous Story Help": "Satu subjek bergerak tanpa henti sepanjang video, direkam kamera yang bergerak bersamanya. Setiap video selesai punya storyboard untuk membuat ulang klip yang buruk.",
     "Storyboard": "Storyboard",

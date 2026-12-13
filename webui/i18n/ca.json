@@ -323,6 +323,8 @@
     "Local ComfyUI Video": "Local ComfyUI Video",
     "Draft (placeholder cards)": "Esborrany (targetes provisionals)",
     "Draft Help": "Renderitza el vídeo complet amb una targeta per pla en lloc de clips de ComfyUI, per revisar la història i el ritme en segons. Torna a generar la tasca sense Esborrany per renderitzar els mateixos plans.",
+    "Trial (low resolution)": "Prova (baixa resolució)",
+    "Trial Help": "Genera clips reals de ComfyUI a baixa resolució per revisar ràpidament la història i el moviment. Cada tasca deixa MoneyPrinterTurbo_job.json al costat dels seus clips a la carpeta de sortida de ComfyUI: importa'l a Perfil de configuració, desmarca Prova i genera per renderitzar la mateixa tasca a resolució completa.",
     "Continuous Story": "Història contínua",
     "Continuous Story Help": "Un subjecte en moviment ininterromput durant tot el vídeo, filmat per una càmera que l'acompanya. Cada vídeo acabat té un guió gràfic on pots refer els clips dolents.",
     "Storyboard": "Guió gràfic",

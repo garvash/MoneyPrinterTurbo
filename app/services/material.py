@@ -2602,6 +2602,7 @@ def download_videos(
     jalapeno_video_endpoint: volcengine_seedance.SeedanceEndpoint | None = None,
     codex_image_context=None,
     hiapi_video_settings: hiapi_video.VideoSettings | None = None,
+    comfyui_trial: bool = False,
 ) -> List[str]:
     """
     搜索并下载覆盖配音时长所需的素材，返回本地文件路径。
@@ -2764,6 +2765,7 @@ def download_videos(
             audio_duration=audio_duration,
             max_clip_duration=max_clip_duration,
             material_directory=material_directory,
+            trial=comfyui_trial,
         )
     if source in {"openai_image", "codex_image", "useapi_image"}:
         # 与 WaveSpeed 相同的按需付费语义：文生图按张计费，逐段生成、凑够
@@ -3015,6 +3017,7 @@ def _download_videos_comfyui_on_demand(
     audio_duration: float,
     max_clip_duration: int,
     material_directory: str,
+    trial: bool = False,
 ) -> List[str]:
     """Generate clips on the local ComfyUI one script keyword at a time.
 
@@ -3029,7 +3032,7 @@ def _download_videos_comfyui_on_demand(
     chain_frames = comfyui.uses_first_frame()
     first_frame = ""
     try:
-        for search_term in search_terms:
+        for number, search_term in enumerate(search_terms, start=1):
             if total_duration >= audio_duration:
                 break
             continues, prompt = comfyui.split_shot(search_term)
@@ -3037,7 +3040,10 @@ def _download_videos_comfyui_on_demand(
                 # A story cut starts fresh, even if the clip before it failed.
                 first_frame = ""
             shot_clips.append("")
-            video_url = comfyui.generate_video(prompt, first_frame=first_frame)
+            video_url = comfyui.generate_video(
+                prompt, first_frame=first_frame, trial=trial,
+                save_as=comfyui.clip_name(task_id, number, len(search_terms)),
+            )
             if not video_url:
                 continue
             saved_video_path = _save_generated_video_with_retry(

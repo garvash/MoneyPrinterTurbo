@@ -323,6 +323,8 @@
     "Local ComfyUI Video": "Local ComfyUI Video",
     "Draft (placeholder cards)": "Bản nháp (thẻ giữ chỗ)",
     "Draft Help": "Dựng toàn bộ video với một thẻ cho mỗi cảnh thay vì clip ComfyUI, để kiểm tra cốt truyện và nhịp độ trong vài giây. Tạo lại tác vụ với Bản nháp tắt để dựng đúng các cảnh đó.",
+    "Trial (low resolution)": "Chạy thử (độ phân giải thấp)",
+    "Trial Help": "Kết xuất các clip ComfyUI thật ở độ phân giải thấp để kiểm tra nhanh câu chuyện và chuyển động. Mỗi tác vụ để lại MoneyPrinterTurbo_job.json cạnh các clip trong thư mục đầu ra của ComfyUI: nhập tệp này trong Cấu hình mẫu, bỏ chọn Chạy thử rồi tạo để kết xuất cùng tác vụ ở độ phân giải đầy đủ.",
     "Continuous Story": "Câu chuyện liền mạch",
     "Continuous Story Help": "Một chủ thể chuyển động không ngừng suốt video, được quay bằng máy quay di chuyển cùng nó. Mỗi video hoàn thành có một bảng phân cảnh để làm lại các đoạn chưa tốt.",
     "Storyboard": "Bảng phân cảnh",

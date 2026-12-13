@@ -34,6 +34,11 @@ LAST_FRAME_PLACEHOLDER = "{{last_frame}}"
 CUT_TAG = "[CUT]"
 CONTINUE_TAG = "[CONTINUE]"
 POLL_INTERVAL_SECONDS = 3.0
+# A task's clips and job file go to output/MoneyPrinterTurbo/<task id>/ in ComfyUI.
+OUTPUT_FOLDER = "MoneyPrinterTurbo"
+JOB_FILE_NAME = "MoneyPrinterTurbo_job.json"
+# A trial clip is about 290x512 at 9:16: enough to judge a job before the full render.
+TRIAL_MEGAPIXELS = 0.15
 VIDEO_EXTENSIONS = (".mp4", ".webm", ".mov", ".mkv")
 
 
@@ -90,6 +95,65 @@ def _drop_placeholder_nodes(workflow: dict, placeholder: str) -> dict:
         }}
         for node_id, node in workflow.items() if node_id not in dropped
     }
+
+
+def job_folder(task_id: str) -> str:
+    return f"{OUTPUT_FOLDER}/{task_id}"
+
+
+def clip_name(task_id: str, number: int, total: int) -> str:
+    """The save prefix for shot ``number`` of ``total``. ComfyUI appends its own _00001_
+    counter, so a redone shot lands next to the first try instead of replacing it."""
+    return f"{job_folder(task_id)}/{OUTPUT_FOLDER}_{number:02d}of{total:02d}"
+
+
+def _name_output(workflow: dict, save_as: str) -> None:
+    for node in workflow.values():
+        inputs = node.get("inputs", {})
+        if isinstance(inputs.get("filename_prefix"), str):
+            inputs["filename_prefix"] = save_as
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _lower_resolution(workflow: dict) -> bool:
+    """Cap the workflow's output size at TRIAL_MEGAPIXELS; False if it has no size to lower.
+
+    shortcut: lowers ``megapixels`` inputs and literal width/height pairs, which also
+    catches an upscale node's size; name the size node if a workflow needs that kept.
+    """
+    lowered = False
+    for node in workflow.values():
+        inputs = node.get("inputs", {})
+        if _is_number(inputs.get("megapixels")):
+            inputs["megapixels"] = min(inputs["megapixels"], TRIAL_MEGAPIXELS)
+            lowered = True
+        width, height = inputs.get("width"), inputs.get("height")
+        if _is_number(width) and _is_number(height) and width > 0 and height > 0:
+            scale = min(1.0, (TRIAL_MEGAPIXELS * 1_000_000 / (width * height)) ** 0.5)
+            # Video models want sizes in steps of 32.
+            inputs["width"] = max(32, int(width * scale) // 32 * 32)
+            inputs["height"] = max(32, int(height * scale) // 32 * 32)
+            lowered = True
+    return lowered
+
+
+def save_job_file(task_id: str, payload: dict) -> None:
+    """Put the job file next to the task's clips in ComfyUI's output. Never fails the task."""
+    root = _base_url()
+    data = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+    try:
+        response = requests.post(
+            f"{root}/upload/image",
+            files={"image": (JOB_FILE_NAME, data, "application/json")},
+            data={"type": "output", "subfolder": job_folder(task_id), "overwrite": "true"},
+            timeout=30,
+        )
+        response.raise_for_status()
+    except requests.RequestException as exc:
+        logger.warning(f"could not save the job file to ComfyUI's output: {exc}")
 
 
 def split_shot(prompt: str) -> tuple[bool, str]:
@@ -207,7 +271,10 @@ def _upload_image(root: str, image_path: str) -> str:
     return f"{subfolder}/{result['name']}" if subfolder else str(result.get("name") or name)
 
 
-def load_workflow(prompt: str, first_frame_name: str = "", last_frame_name: str = "") -> dict:
+def load_workflow(
+    prompt: str, first_frame_name: str = "", last_frame_name: str = "", *,
+    save_as: str = "", trial: bool = False,
+) -> dict:
     path = str(config.app.get("comfyui_workflow_path", "") or "").strip()
     if not path:
         raise ComfyUIError("comfyui_workflow_path is not set")
@@ -237,6 +304,10 @@ def load_workflow(prompt: str, first_frame_name: str = "", last_frame_name: str 
             _fill_placeholder(workflow, placeholder, name) if name
             else _drop_placeholder_nodes(workflow, placeholder)
         )
+    if save_as:
+        _name_output(workflow, save_as)
+    if trial and not _lower_resolution(workflow):
+        logger.warning("trial: the ComfyUI workflow has no megapixels or width/height to lower")
     return workflow
 
 
@@ -261,7 +332,10 @@ def _find_video_url(root: str, prompt_id: str, outputs: Any) -> str:
     return ""
 
 
-def generate_video(prompt: str, first_frame: str = "", last_frame: str = "") -> str:
+def generate_video(
+    prompt: str, first_frame: str = "", last_frame: str = "", *,
+    save_as: str = "", trial: bool = False,
+) -> str:
     """Run the workflow for one prompt and return the ``/view`` URL of its video.
 
     Returns "" when ComfyUI ran the job but it failed or produced no video, so
@@ -279,7 +353,9 @@ def generate_video(prompt: str, first_frame: str = "", last_frame: str = "") -> 
         _upload_image(root, first_frame) if first_frame and uses_first_frame() else ""
     )
     last_frame_name = _upload_image(root, last_frame) if last_frame else ""
-    workflow = load_workflow(prompt, first_frame_name, last_frame_name)
+    workflow = load_workflow(
+        prompt, first_frame_name, last_frame_name, save_as=save_as, trial=trial
+    )
     generation_progress.submitting("comfyui")
     try:
         response = requests.post(

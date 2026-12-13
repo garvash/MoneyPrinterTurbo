@@ -37,6 +37,7 @@ from app.services import (
     muapi,
     ofox,
     render_backend,
+    settings_preset,
     sonilo,
     storyboard,
     subtitle,
@@ -995,6 +996,11 @@ def get_video_materials(
             generation_options["codex_image_context"] = codex_image_context
         if params.video_source == "hiapi" and hiapi_video_settings is not None:
             generation_options["hiapi_video_settings"] = hiapi_video_settings
+        if params.video_source == "comfyui":
+            generation_options["comfyui_trial"] = params.trial
+            # Pinned before the job file is written, so a rerun of the job mixes the same song.
+            _pin_continuous_bgm(task_id, params, video_script, video_terms)
+            save_comfyui_job_file(task_id, params, video_script)
         # 顺序匹配模式只在用户显式开启时生效。这里强制素材下载按关键词顺序
         # 轮询，避免某个早期关键词下载太多素材，把后续脚本主题挤出最终时间线。
         try:
@@ -1223,8 +1229,16 @@ def _pin_continuous_bgm(task_id, params, video_script, video_terms):
         return
     params.bgm_file = video.get_bgm_file(bgm_type="random")
     if params.bgm_file:
-        # Patch, not rewrite: the material step has already recorded shot_clips here.
+        # Patch, not rewrite: other steps keep their own entries in script.json.
         task_artifacts.patch_script_data(task_id, params=params)
+
+
+def save_comfyui_job_file(task_id, params, video_script):
+    """Leave the job next to its clips in ComfyUI, ready for the WebUI's Import Settings."""
+    job = params.model_copy(update={"video_script": video_script}).model_dump(mode="json")
+    comfyui.save_job_file(
+        task_id, settings_preset.build_settings_preset_payload(job, config.project_version)
+    )
 
 
 def generate_final_videos(
@@ -2181,7 +2195,6 @@ def _run_pipeline(
     if (params.video_source == "comfyui" and params.story_mode == "continuous"
             and not params.draft):
         storyboard.adopt_clips(task_id)
-    _pin_continuous_bgm(task_id, params, video_script, video_terms)
     generation_progress.stage("rendering")
     # 6. Generate final videos
     partial_results = {}

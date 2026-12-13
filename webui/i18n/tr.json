@@ -321,6 +321,8 @@
     "Local ComfyUI Video": "Local ComfyUI Video",
     "Draft (placeholder cards)": "Taslak (yer tutucu kartlar)",
     "Draft Help": "ComfyUI klipleri yerine her çekim için bir kartla tüm videoyu oluşturur; hikâyeyi ve temposu saniyeler içinde kontrol edin. Aynı çekimleri işlemek için görevi Taslak kapalıyken yeniden oluşturun.",
+    "Trial (low resolution)": "Deneme (düşük çözünürlük)",
+    "Trial Help": "Hikâyeyi ve hareketi hızlıca kontrol etmek için gerçek ComfyUI kliplerini düşük çözünürlükte oluşturur. Her iş, ComfyUI çıktı klasöründe kliplerinin yanına MoneyPrinterTurbo_job.json bırakır: Ayar Ön Ayarı altında içe aktarın, Deneme işaretini kaldırın ve aynı işi tam çözünürlükte oluşturmak için üretin.",
     "Continuous Story": "Kesintisiz hikâye",
     "Continuous Story Help": "Videonun tamamında durmadan hareket eden tek bir özne, onunla birlikte hareket eden bir kamerayla çekilir. Her bitmiş videonun, kötü klipleri yeniden yapabileceğin bir storyboard'u olur.",
     "Storyboard": "Storyboard",

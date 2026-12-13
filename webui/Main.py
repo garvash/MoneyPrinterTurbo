@@ -47,6 +47,12 @@ from app.models.schema import (
     VideoTransitionMode,
 )
 from app.services import bgm as bgm_service
+from app.services.settings_preset import (
+    PRESET_EXCLUDED_PARAM_KEYS,
+    SETTINGS_PRESET_SCHEMA,
+    SETTINGS_PRESET_VERSION,
+    build_settings_preset_payload as _build_settings_preset_payload,
+)
 from app.services import material_upload as material_upload_service
 from app.services import (
     aigei,
@@ -278,8 +284,6 @@ _RUNTIME_CONFIG_SECTIONS = {
 }
 # 设置预设与密钥备份使用各自的文件标识。导入时先校验 schema 和版本，
 # 避免把任务记录、config.toml 或其它 JSON 误当成本功能的导出文件。
-SETTINGS_PRESET_SCHEMA = "moneyprinterturbo.settings-preset"
-SETTINGS_PRESET_VERSION = 1
 SETTINGS_PRESET_FILE_NAME = "moneyprinterturbo-settings.json"
 KEY_BACKUP_SCHEMA = "moneyprinterturbo.key-backup"
 KEY_BACKUP_VERSION = 1
@@ -287,15 +291,6 @@ KEY_BACKUP_FILE_NAME = "moneyprinterturbo-keys.json"
 # Export files contain only settings or credentials, not media. Reject oversized
 # uploads before decoding and parsing them in the Streamlit process.
 MAX_SETTINGS_TRANSFER_BYTES = 2 * 1024 * 1024
-# 预设只描述生成参数。素材、配音和配乐都是本机文件路径，预设通常要在另一台
-# 机器或另一个容器里导入，带上这些路径只会指向不存在的文件。
-PRESET_EXCLUDED_PARAM_KEYS = frozenset(
-    {
-        "video_materials",
-        "custom_audio_file",
-        "bgm_file",
-    }
-)
 # 密钥按配置项名称后缀识别。新增 Provider 只要沿用现有命名，就会自动进入
 # 备份，不需要再维护第二份密钥清单。
 CREDENTIAL_KEY_SUFFIXES = (
@@ -1654,6 +1649,7 @@ def _apply_restored_params(params):
     st.session_state["video_script"] = params.get("video_script") or ""
     st.session_state["video_terms"] = str(video_terms)
     st.session_state["comfyui_draft_checkbox"] = bool(params.get("draft", False))
+    st.session_state["comfyui_trial_checkbox"] = bool(params.get("trial", False))
     st.session_state["comfyui_continuous_checkbox"] = params.get("story_mode") == "continuous"
     st.session_state["restored_scene_prompts"] = _restored_scene_prompts_state(params)
     _set_stable_widget_value(
@@ -3315,32 +3311,6 @@ def _parse_key_backup(raw_bytes, config_sections):
     if not restored:
         raise ValueError("key backup file contains no restorable keys")
     return restored
-
-
-def _build_settings_preset_payload(params, app_version):
-    """构造生成参数预设文件内容。"""
-    preset_params = {
-        key: value
-        for key, value in params.items()
-        if key not in PRESET_EXCLUDED_PARAM_KEYS
-    }
-    if params.get("bgm_type") == "preset" and params.get("bgm_file"):
-        try:
-            builtin_bgm_path = bgm_service.resolve_builtin_bgm_file(
-                str(params["bgm_file"])
-            )
-        except ValueError:
-            # 自定义文件属于本机资源，不能进入可移植的设置预设。异常场景下保持
-            # 既有排除行为，避免导出文件包含绝对路径或另一台设备不存在的 UUID。
-            pass
-        else:
-            preset_params["bgm_file"] = Path(builtin_bgm_path).name
-    return {
-        "schema": SETTINGS_PRESET_SCHEMA,
-        "version": SETTINGS_PRESET_VERSION,
-        "app_version": str(app_version),
-        "params": preset_params,
-    }
 
 
 def _parse_settings_preset(raw_bytes):
@@ -6661,6 +6631,11 @@ def _render_video_settings(panel, params):
                     tr("Draft (placeholder cards)"),
                     key="comfyui_draft_checkbox",
                     help=tr("Draft Help"),
+                )
+                params.trial = st.checkbox(
+                    tr("Trial (low resolution)"),
+                    key="comfyui_trial_checkbox",
+                    help=tr("Trial Help"),
                 )
                 params.story_mode = "continuous" if st.checkbox(
                     tr("Continuous Story"),

@@ -7,6 +7,7 @@ import pytest
 from app.models.llm_provider import LLM_PROVIDER_REGISTRY, get_llm_provider
 from app.models.schema import VideoParams
 from app.services import bgm as bgm_service
+from app.services import settings_preset
 
 
 ROOT_DIR = Path(__file__).parent.parent.parent
@@ -22,18 +23,14 @@ SETTINGS_TRANSFER_HELPERS = {
     "_build_key_backup_payload",
     "_load_transfer_payload",
     "_parse_key_backup",
-    "_build_settings_preset_payload",
     "_parse_settings_preset",
 }
 SETTINGS_TRANSFER_CONSTANTS = {
     "MAX_SETTINGS_TRANSFER_BYTES",
-    "SETTINGS_PRESET_SCHEMA",
-    "SETTINGS_PRESET_VERSION",
     "SETTINGS_PRESET_FILE_NAME",
     "KEY_BACKUP_SCHEMA",
     "KEY_BACKUP_VERSION",
     "KEY_BACKUP_FILE_NAME",
-    "PRESET_EXCLUDED_PARAM_KEYS",
     "CREDENTIAL_KEY_SUFFIXES",
     "CREDENTIAL_COMPANION_KEYS",
     "CREDENTIAL_WIDGET_STATE_ALIASES",
@@ -81,6 +78,10 @@ def _load_settings_transfer_helpers():
         "Path": Path,
         "VideoParams": VideoParams,
         "bgm_service": bgm_service,
+        # The preset format lives in app.services.settings_preset; Main.py imports it.
+        "PRESET_EXCLUDED_PARAM_KEYS": settings_preset.PRESET_EXCLUDED_PARAM_KEYS,
+        "SETTINGS_PRESET_SCHEMA": settings_preset.SETTINGS_PRESET_SCHEMA,
+        "SETTINGS_PRESET_VERSION": settings_preset.SETTINGS_PRESET_VERSION,
         "LLM_PROVIDER_REGISTRY": LLM_PROVIDER_REGISTRY,
         # _apply_key_backup 写配置并清理控件状态，两者都由测试替身记录，
         # 这样可以验证真实实现而不需要启动 Streamlit 会话。
@@ -93,7 +94,7 @@ def _load_settings_transfer_helpers():
 
 
 NAMESPACE = _load_settings_transfer_helpers()
-build_settings_preset_payload = NAMESPACE["_build_settings_preset_payload"]
+build_settings_preset_payload = settings_preset.build_settings_preset_payload
 parse_settings_preset = NAMESPACE["_parse_settings_preset"]
 build_key_backup_payload = NAMESPACE["_build_key_backup_payload"]
 collect_key_backup = NAMESPACE["_collect_key_backup"]
@@ -190,6 +191,20 @@ def test_settings_preset_round_trip_preserves_builtin_bgm_filename():
     restored = parse_settings_preset(_encode(payload))
 
     assert payload["params"]["bgm_file"] == "output000.mp3"
+    assert restored["bgm_type"] == "preset"
+    assert restored["bgm_file"] == "output000.mp3"
+
+
+def test_settings_preset_names_a_pinned_random_builtin_song():
+    """A continuous story pins its random pick by path; the job file must name that song."""
+    params = VideoParams(
+        video_subject="a cat",
+        bgm_type="random",
+        bgm_file=bgm_service.resolve_builtin_bgm_file("output000.mp3"),
+    ).model_dump(mode="json")
+
+    restored = parse_settings_preset(_encode(build_settings_preset_payload(params, "1")))
+
     assert restored["bgm_type"] == "preset"
     assert restored["bgm_file"] == "output000.mp3"
 

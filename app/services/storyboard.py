@@ -110,6 +110,7 @@ def load(task_id: str) -> dict | None:
             for i in range(len(plan["shots"]))
         ],
         "params": params,
+        "script": str(payload.get("script") or params.video_script or ""),
     }
 
 
@@ -182,10 +183,15 @@ def _first_frame(board: dict, index: int) -> str:
 
 
 def _render(task_id: str, board: dict, index: int, *, first_frame: str, last_frame: str = "") -> str:
-    from app.services import material
+    from app.services import material, task
 
+    # The job file in ComfyUI's output follows edited events, so importing it reruns this story.
+    task.save_comfyui_job_file(task_id, board["params"], board["script"])
     _, prompt = comfyui.split_shot(board["prompts"][index])
-    url = comfyui.generate_video(prompt, first_frame=first_frame, last_frame=last_frame)
+    url = comfyui.generate_video(
+        prompt, first_frame=first_frame, last_frame=last_frame, trial=board["params"].trial,
+        save_as=comfyui.clip_name(task_id, index + 1, len(board["prompts"])),
+    )
     path = material._save_generated_video_with_retry(url, utils.task_dir(task_id), "comfyui") if url else ""
     if not path:
         raise StoryboardError(f"ComfyUI could not render shot {index + 1}")

@@ -443,6 +443,8 @@
     "Local ComfyUI Video": "本地 ComfyUI 视频",
     "Draft (placeholder cards)": "草稿（占位卡片）",
     "Draft Help": "用每个镜头一张卡片代替 ComfyUI 片段渲染完整视频，几秒内即可检查故事和节奏。关闭草稿后重新生成该任务，即可渲染相同的镜头。",
+    "Trial (low resolution)": "试渲染（低分辨率）",
+    "Trial Help": "以低分辨率渲染真实的 ComfyUI 片段，快速检查故事和运动。每个任务都会在 ComfyUI 输出文件夹中的片段旁留下 MoneyPrinterTurbo_job.json：在“设置预设”中导入它，取消勾选试渲染后生成，即可以全分辨率渲染同一任务。",
     "Continuous Story": "连续故事",
     "Continuous Story Help": "整段视频中一个主体持续运动，镜头随之移动。每个完成的视频都有故事板，可重做不满意的片段。",
     "Storyboard": "故事板",
