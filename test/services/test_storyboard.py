@@ -1,5 +1,5 @@
 from app.models.schema import VideoParams
-from app.services.storyboard import compose_prompts, take_end
+from app.services.storyboard import FINALE, compose_prompts, take_end
 
 PLAN = {"motions": ["M0", "M1"], "shots": [
     {"take": 0, "event": "E0"}, {"take": 0, "event": "E1"}, {"take": 1, "event": "E2"}]}
@@ -9,7 +9,12 @@ def test_compose_tags_the_first_shot_of_each_take_as_a_cut():
     assert compose_prompts(PLAN) == [
         "[CUT] E0 M0 Ambient sound only, no music.",
         "[CONTINUE] E1 M0 Ambient sound only, no music.",
-        "[CUT] E2 M1 Ambient sound only, no music."]
+        f"[CUT] E2 M1 {FINALE} Ambient sound only, no music."]
+
+
+def test_a_continued_finale_swaps_the_motion_line_for_the_ending():
+    plan = {"motions": ["M0"], "shots": [{"take": 0, "event": "E0"}, {"take": 0, "event": "E1"}]}
+    assert compose_prompts(plan)[-1] == f"[CONTINUE] E1 {FINALE} Ambient sound only, no music."
 
 
 def test_take_end_stops_at_the_next_cut():
@@ -230,6 +235,7 @@ def test_rebuild_reuses_audio_and_never_calls_paid_music(task):
     assert final == str(task / "final-1.mp4")
     assert combine["video_paths"] == [str(task / "vid-0.mp4"), str(task / "vid-2.mp4")]
     assert combine["audio_file"] == str(task / "audio.mp3")
+    assert combine["finish_last_clip"] is True
     assert render["bgm_file_override"] == str(task / "sonilo-bgm-1.m4a")
     assert render["subtitle_path"] == ""
 

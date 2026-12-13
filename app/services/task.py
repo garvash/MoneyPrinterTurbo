@@ -1300,6 +1300,8 @@ def generate_final_videos(
             max_clip_duration=params.video_clip_duration,
             threads=params.n_threads,
             clip_speed=params.video_clip_speed,
+            finish_last_clip=(params.video_source == "comfyui"
+                              and params.story_mode == "continuous"),
             progress_callback=_stage_progress_reporter(
                 task_id, _progress, _progress + combine_share
             ),

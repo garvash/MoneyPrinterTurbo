@@ -1371,7 +1371,9 @@ part of the narration, grouped into takes.
 3. Each event is what happens around the subject in its part of the narration,
    cleared without the subject stopping. At most 30 words and no camera words.
 4. The finale, where the subject's journey ends, is the event of the last shot,
-   which sits under the narration's last sentence.
+   which sits under the narration's last sentence. It is the one event that ends
+   the motion, in concrete visible terms (the boat tips over the lip of the storm
+   drain and drops through the grate), and the subject does not carry on past it.
 5. Write in English only. No on-screen text, captions or logos.
 6. Reply with JSON only, no prose.
 

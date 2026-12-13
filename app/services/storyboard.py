@@ -16,6 +16,12 @@ from app.services import comfyui
 from app.utils import utils
 
 NO_MUSIC = "Ambient sound only, no music."
+# The finale leaves out the motion line: its "never stops" makes the model undo the ending
+# and run on back to the first frame. The camera is written out instead (the planner always
+# uses this one), or the model loses the direction of travel and reverses the shot.
+FINALE = ("The camera stays low ahead of the subject, looking back at it as it comes toward the "
+          "camera. This is the final shot: the ending happens once and is final, the subject does "
+          "not reappear, and the camera comes to rest and holds on the empty spot until the shot ends.")
 
 
 def is_valid_plan(plan) -> bool:
@@ -38,10 +44,15 @@ def is_valid_plan(plan) -> bool:
 def compose_prompts(plan: dict) -> list[str]:
     prompts = []
     previous_take = None
-    for shot in plan["shots"]:
+    last = len(plan["shots"]) - 1
+    for index, shot in enumerate(plan["shots"]):
         take = shot["take"]
         tag = comfyui.CONTINUE_TAG if take == previous_take else comfyui.CUT_TAG
-        prompts.append(f"{tag} {shot['event']} {plan['motions'][take]} {NO_MUSIC}")
+        # A finale that is a cut needs the motion line for its setting; a continued one takes
+        # its look from the previous clip's last frame.
+        motion = "" if index == last and take == previous_take else plan["motions"][take]
+        ending = FINALE if index == last else ""
+        prompts.append(" ".join(filter(None, [tag, shot["event"], motion, ending, NO_MUSIC])))
         previous_take = take
     return prompts
 
@@ -249,6 +260,7 @@ def rebuild(task_id: str) -> str:
         max_clip_duration=params.video_clip_duration,
         threads=params.n_threads,
         clip_speed=params.video_clip_speed,
+        finish_last_clip=True,
     )
     task._render_backend.generate_video(
         video_path=combined,

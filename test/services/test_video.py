@@ -1373,6 +1373,47 @@ class TestVideoService(unittest.TestCase):
         self.assertEqual(write_mock.call_count, 4)
         self.assertEqual(concat_mock.call_args.kwargs["max_duration"], 10.0)
 
+    def test_combine_videos_finish_last_clip_plays_the_clip_under_the_narration_end(self):
+        """A continuous story's finale clip runs to its end, past the narration."""
+
+        class _FakeAudioClip:
+            duration = 8.0
+
+            def close(self):
+                pass
+
+        class _FakeVideoClip:
+            def __init__(self, duration):
+                self.duration = duration
+                self.size = (1080, 1920)
+                self.w = 1080
+                self.h = 1920
+
+            def subclipped(self, start_time, end_time):
+                return _FakeVideoClip(end_time - start_time)
+
+        video_durations = {"clip-1.mp4": 3.0, "clip-2.mp4": 4.0, "clip-3.mp4": 3.0}
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(vd, "AudioFileClip", return_value=_FakeAudioClip()), \
+                    patch.object(vd, "_open_video_clip_quietly",
+                                 side_effect=lambda p: _FakeVideoClip(video_durations[p])), \
+                    patch.object(vd, "_write_videofile_with_codec_fallback"), \
+                    patch.object(vd, "concat_video_clips_with_ffmpeg") as concat_mock, \
+                    patch.object(vd, "delete_files"):
+                used = []
+                vd.combine_videos(
+                    combined_video_path=os.path.join(temp_dir, "combined.mp4"),
+                    video_paths=list(video_durations),
+                    audio_file=os.path.join(temp_dir, "audio.mp3"),
+                    video_concat_mode=vd.VideoConcatMode.sequential,
+                    max_clip_duration=10,
+                    used_video_paths=used,
+                    finish_last_clip=True,
+                )
+
+        self.assertEqual(concat_mock.call_args.kwargs["max_duration"], 10.0)
+        self.assertEqual(used, list(video_durations))
+
     def test_combine_videos_cleans_temp_clips_when_concat_fails(self):
         """A failed final merge must not strand encoded clips on disk."""
 
