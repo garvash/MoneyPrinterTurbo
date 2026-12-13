@@ -1,5 +1,5 @@
 from app.models.schema import VideoParams
-from app.services.storyboard import FINALE, compose_prompts, take_end
+from app.services.storyboard import CONTINUE_MOTION, FINALE, compose_prompts, take_end
 
 PLAN = {"motions": ["M0", "M1"], "shots": [
     {"take": 0, "event": "E0"}, {"take": 0, "event": "E1"}, {"take": 1, "event": "E2"}]}
@@ -10,6 +10,14 @@ def test_compose_tags_the_first_shot_of_each_take_as_a_cut():
         "[CUT] E0 M0 Ambient sound only, no music.",
         "[CONTINUE] E1 M0 Ambient sound only, no music.",
         f"[CUT] E2 M1 {FINALE} Ambient sound only, no music."]
+
+
+def test_only_middle_shots_get_the_short_motion_reminder():
+    plan = {"motions": ["M0"], "shots": [{"take": 0, "event": f"E{i}"} for i in range(4)]}
+    assert compose_prompts(plan)[:3] == [
+        "[CUT] E0 M0 Ambient sound only, no music.",
+        f"[CONTINUE] E1 {CONTINUE_MOTION} Ambient sound only, no music.",
+        "[CONTINUE] E2 M0 Ambient sound only, no music."]
 
 
 def test_a_continued_finale_swaps_the_motion_line_for_the_ending():
@@ -89,6 +97,7 @@ from unittest.mock import patch
 import pytest
 
 from app.services import storyboard
+from app.services.storyboard import CONTINUE_MOTION
 from app.utils import utils
 
 ACTION_PLAN = {"motions": ["M0", "M1"], "shots": [

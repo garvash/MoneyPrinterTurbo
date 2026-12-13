@@ -23,6 +23,12 @@ FINALE = ("The camera stays low ahead of the subject, looking back at it as it c
           "camera. This is the final shot: the ending happens once and is final, the subject does "
           "not reappear, and the camera comes to rest and holds on the empty spot until the shot ends.")
 
+# A continued shot already starts from the previous clip's last frame, which fixes the look.
+# Repeating the take's full motion line drowned out the event, so every clip came out the
+# same; this short reminder keeps the motion going while the event leads.
+CONTINUE_MOTION = ("It stays in view and keeps moving toward the low camera without stopping, "
+                   "in the same place and light; nothing ends its journey yet.")
+
 
 def is_valid_plan(plan) -> bool:
     """A plan every storyboard function can use: plans also arrive from the API and old files."""
@@ -47,10 +53,16 @@ def compose_prompts(plan: dict) -> list[str]:
     last = len(plan["shots"]) - 1
     for index, shot in enumerate(plan["shots"]):
         take = shot["take"]
-        tag = comfyui.CONTINUE_TAG if take == previous_take else comfyui.CUT_TAG
-        # A finale that is a cut needs the motion line for its setting; a continued one takes
-        # its look from the previous clip's last frame.
-        motion = "" if index == last and take == previous_take else plan["motions"][take]
+        continues = take == previous_take
+        tag = comfyui.CONTINUE_TAG if continues else comfyui.CUT_TAG
+        # A cut sets the scene with the full motion line; a continued shot takes its look
+        # from the previous clip's last frame, and a continued finale must stop moving. The
+        # shot before the finale keeps the full line: with the short reminder the model ran
+        # ahead and ended the journey there, leaving the finale nothing to end.
+        if not continues or index == last - 1:
+            motion = plan["motions"][take]
+        else:
+            motion = "" if index == last else CONTINUE_MOTION
         ending = FINALE if index == last else ""
         prompts.append(" ".join(filter(None, [tag, shot["event"], motion, ending, NO_MUSIC])))
         previous_take = take
