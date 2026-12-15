@@ -988,6 +988,7 @@ def combine_videos(
     source_groups: dict[str, str] | None = None,
     used_video_paths: List[str] | None = None,
     progress_callback: Callable[[float], None] | None = None,
+    finish_last_clip: bool = False,
 ) -> str:
     # Direct callers and persisted tasks can still supply the raw string.
     # Normalize it once for all downstream enum access.
@@ -1309,6 +1310,15 @@ def combine_videos(
         logger.warning("no clips available for merging")
         return combined_video_path
     
+    output_duration = audio_duration
+    if finish_last_clip:
+        # A continuous story's finale clip plays to its end instead of stopping with the narration.
+        output_duration = 0.0
+        for clip in processed_clips:
+            output_duration += clip.duration
+            if output_duration >= audio_duration:
+                break
+
     clip_files = [clip.file_path for clip in processed_clips]
     logger.info(f"concatenating {len(clip_files)} clips with ffmpeg")
     try:
@@ -1317,13 +1327,13 @@ def combine_videos(
             output_file=combined_video_path,
             threads=threads,
             output_dir=output_dir,
-            max_duration=audio_duration,
+            max_duration=output_duration,
         )
         if used_video_paths is not None:
             # Exclude safety-margin clips that FFmpeg trims entirely from the output.
             elapsed = 0.0
             for clip in processed_clips:
-                if elapsed >= audio_duration:
+                if elapsed >= output_duration:
                     break
                 used_video_paths.append(clip.source_file_path)
                 elapsed += clip.duration

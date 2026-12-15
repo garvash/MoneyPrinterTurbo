@@ -18,6 +18,10 @@ from loguru import logger
 from app.config import config
 from app.models import const
 from app.models.schema import VideoConcatMode, VideoParams
+from app.providers.material import image, wavespeed
+from app.providers.material.common import normalize_api_keys
+from app.providers.material.registry import SUPPORTED_VIDEO_SOURCES
+from app.providers.tts.voices import parse_voice_name
 from app.services import bgm as bgm_service
 from app.services import (
     aigei,
@@ -37,7 +41,9 @@ from app.services import (
     muapi,
     ofox,
     render_backend,
+    settings_preset,
     sonilo,
+    storyboard,
     subtitle,
     task_artifacts,
     twelvelabs,
@@ -110,14 +116,6 @@ _VIDEO_MUSIC_PROVIDERS = {
         "display_name": "ElevenLabs",
     },
 }
-
-
-_SUPPORTED_VIDEO_SOURCES = frozenset({
-    "pexels", "pixabay", "coverr", "aigei", "local", "wavespeed",
-    "volcengine_seedance", "ofox", "metaso_minimax", "muapi", "useapi",
-    "loomloom", "openai_image", "codex_image", "useapi_image", "infistar",
-    "jalapeno", "modelflare", "hiapi", "comfyui",
-})
 
 
 def _get_video_music_prompt(params: VideoParams) -> str:
@@ -404,6 +402,7 @@ def _mark_task_failed(
         "progress": progress,
         "failed_stage": stage,
         "error": message,
+        "generation_finished_at": time.time(),
     }
     # 某些外部任务已经创建了可用于恢复或排障的远端 ID。失败状态需要保留
     # 这些非敏感字段，但不能允许调用方覆盖统一的状态、进度和错误结构。
@@ -412,7 +411,8 @@ def _mark_task_failed(
     failure_details = {
         key: existing_task[key]
         for key in ("error_key", "error_params", "videos", "combined_videos", "warnings", "failed_video_index",
-                    "generation_activity", "generation_started_at", "generation_submitted_at")
+                    "generation_activity", "generation_started_at", "generation_submitted_at",
+                    "generation_skipped_stages")
         if existing_task and key in existing_task
     }
     failure_details.update({
@@ -717,7 +717,7 @@ def generate_audio(
         audio_file = path.join(utils.task_dir(task_id), "audio.mp3")
         tts_kwargs = {
             "text": video_script,
-            "voice_name": voice.parse_voice_name(params.voice_name),
+            "voice_name": parse_voice_name(params.voice_name),
             "voice_rate": params.voice_rate,
             "voice_file": audio_file,
         }
@@ -926,6 +926,31 @@ def get_video_materials(
             return None
     else:
         logger.info(f"\n\n## downloading videos from {params.video_source}")
+        if params.video_source == "comfyui" and not params.job_id:
+            params.job_id = task_id
+        if params.video_source == "comfyui" and params.story_mode == "continuous":
+            # One story, one take: a shot pool split across videos would break it.
+            params.video_count = 1
+            plan = params.story_plan
+            if plan and not storyboard.is_valid_plan(plan):
+                logger.warning("the supplied story plan is malformed; planning again")
+                plan = None
+            if not plan and video_script:
+                plan = llm.generate_story_plan(
+                    video_subject=params.video_subject,
+                    video_script=video_script,
+                    amount=max(1, math.ceil(audio_duration / max(1, params.video_clip_duration))),
+                )
+            if plan:
+                # A rerun keeps the prompts its trial rendered, even if compose_prompts changed since.
+                keep_prompts = plan is params.story_plan and len(params.scene_prompts or []) == len(plan["shots"])
+                params.story_plan = plan
+                if not keep_prompts:
+                    params.scene_prompts = storyboard.compose_prompts(plan)
+                # Saved with the task so the storyboard and "Regenerate Task" reuse it.
+                save_script_data(task_id, video_script, video_terms, params)
+            else:
+                logger.warning("story planning failed; writing scene prompts instead")
         pinned_prompts = [p.strip() for p in params.scene_prompts or [] if p.strip()]
         if params.video_source == "comfyui" and pinned_prompts:
             # A rerun of a draft renders exactly the shots the draft showed.
@@ -974,6 +999,12 @@ def get_video_materials(
             generation_options["codex_image_context"] = codex_image_context
         if params.video_source == "hiapi" and hiapi_video_settings is not None:
             generation_options["hiapi_video_settings"] = hiapi_video_settings
+        if params.video_source == "comfyui":
+            generation_options["comfyui_trial"] = params.trial
+            generation_options["comfyui_job_id"] = params.job_id
+            # Pinned before the job file is written, so a rerun of the job mixes the same song.
+            _pin_continuous_bgm(task_id, params, video_script, video_terms)
+            save_comfyui_job_file(task_id, params, video_script)
         # 顺序匹配模式只在用户显式开启时生效。这里强制素材下载按关键词顺序
         # 轮询，避免某个早期关键词下载太多素材，把后续脚本主题挤出最终时间线。
         try:
@@ -1022,8 +1053,8 @@ def get_video_materials(
             )
             return None
         except (
-            material.WaveSpeedUnconfirmedTaskError,
-            material.WaveSpeedDownloadError,
+            wavespeed.WaveSpeedUnconfirmedTaskError,
+            wavespeed.WaveSpeedDownloadError,
         ) as exc:
             # Once a paid prediction exists, a polling or download failure must
             # leave its ID in task state. Earlier successful clips cannot turn
@@ -1032,12 +1063,12 @@ def get_video_materials(
             details = {"wavespeed_prediction_id": prediction_id} if prediction_id else None
             _mark_task_failed(task_id, "materials", str(exc), details=details)
             return None
-        except material.OpenAIImagePaidResultError as exc:
+        except image.OpenAIImagePaidResultError as exc:
             # A paid request with an uncertain response, failed result download,
             # or failed local render must stop before another image order.
             details = (
                 {"error_key": exc.key, "error_params": exc.params}
-                if isinstance(exc, material.CodexImageMaterialError)
+                if isinstance(exc, image.CodexImageMaterialError)
                 else None
             )
             _mark_task_failed(task_id, "materials", str(exc), details=details)
@@ -1195,6 +1226,25 @@ def _get_material_source_groups(task_id: str, video_paths: list[str]) -> dict[st
         return {}
 
 
+def _pin_continuous_bgm(task_id, params, video_script, video_terms):
+    """A storyboard rebuild must mix the same song, so a continuous story fixes its random pick."""
+    if (params.video_source != "comfyui" or params.story_mode != "continuous"
+            or params.bgm_type != "random" or params.bgm_file):
+        return
+    params.bgm_file = video.get_bgm_file(bgm_type="random")
+    if params.bgm_file:
+        # Patch, not rewrite: other steps keep their own entries in script.json.
+        task_artifacts.patch_script_data(task_id, params=params)
+
+
+def save_comfyui_job_file(task_id, params, video_script):
+    """Leave the job next to its clips in ComfyUI, ready for the WebUI's Import Settings."""
+    job = params.model_copy(update={"video_script": video_script}).model_dump(mode="json")
+    comfyui.save_job_file(
+        params.job_id or task_id, settings_preset.build_settings_preset_payload(job, config.project_version)
+    )
+
+
 def generate_final_videos(
     task_id, params, downloaded_videos, audio_file, subtitle_path, audio_duration,
     *, partial_results: dict | None = None,
@@ -1268,6 +1318,8 @@ def generate_final_videos(
             max_clip_duration=params.video_clip_duration,
             threads=params.n_threads,
             clip_speed=params.video_clip_speed,
+            finish_last_clip=(params.video_source == "comfyui"
+                              and params.story_mode == "continuous"),
             progress_callback=_stage_progress_reporter(
                 task_id, _progress, _progress + combine_share
             ),
@@ -1755,6 +1807,13 @@ def _run_pipeline(
         failed_stage=None, error=None, error_key=None, error_params=None,
         videos=[], combined_videos=[], warnings=None, failed_video_index=None,
         generation_started_at=time.time(),
+        generation_finished_at=None,
+        generation_skipped_stages=[
+            stage for stage, skipped in (
+                ("terms", getattr(params, "video_source", None) == "local"),
+                ("subtitle", not getattr(params, "subtitle_enabled", True)),
+            ) if skipped
+        ],
     )
 
     generation_progress.stage("preparing")
@@ -1772,9 +1831,18 @@ def _run_pipeline(
         # narration and material steps.
         return _mark_task_failed(task_id, "preflight", "video_aspect cannot be null")
 
-    if stop_at in {"materials", "video"} and params.video_source not in _SUPPORTED_VIDEO_SOURCES:
+    if stop_at in {"materials", "video"} and params.video_source not in SUPPORTED_VIDEO_SOURCES:
         return _mark_task_failed(
             task_id, "preflight", f"unsupported video source: {params.video_source!r}"
+        )
+
+    if (
+        stop_at in {"materials", "video"}
+        and params.video_source == "wavespeed"
+        and not normalize_api_keys(config.app.get("wavespeed_api_keys"))
+    ):
+        return _mark_task_failed(
+            task_id, "preflight", "WaveSpeed video generation requires an API key"
         )
 
     if stop_at in {"materials", "video"} and params.video_source == "aigei" and not aigei.api_key():
@@ -1821,6 +1889,7 @@ def _run_pipeline(
             if not infistar_video.is_enabled():
                 raise infistar_video.InfistarVideoError("Infistar video generation requires an API key")
             infistar_video.model_id()
+            infistar_video.base_url()
             if params.video_aspect not in {"16:9", "9:16"}:
                 raise infistar_video.InfistarVideoError("Infistar video currently supports 16:9 and 9:16")
         except infistar_video.InfistarVideoError as exc:
@@ -1897,7 +1966,7 @@ def _run_pipeline(
     if (
         stop_at in {"materials", "video"}
         and params.video_source == "openai_image"
-        and not material.is_openai_image_enabled(
+        and not image.is_openai_image_enabled(
             config.snapshot_config_with_pending(config.app)
         )
     ):
@@ -2144,6 +2213,9 @@ def _run_pipeline(
     if type(params.video_concat_mode) is str:
         params.video_concat_mode = VideoConcatMode(params.video_concat_mode)
 
+    if (params.video_source == "comfyui" and params.story_mode == "continuous"
+            and not params.draft):
+        storyboard.adopt_clips(task_id)
     generation_progress.stage("rendering")
     # 6. Generate final videos
     partial_results = {}
@@ -2212,7 +2284,8 @@ def _run_pipeline(
         "warnings": generation_warnings or None,
     }
     sm.state.update_task(
-        task_id, state=const.TASK_STATE_COMPLETE, progress=100, **kwargs
+        task_id, state=const.TASK_STATE_COMPLETE, progress=100,
+        generation_finished_at=time.time(), **kwargs
     )
 
     if should_cross_post:

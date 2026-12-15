@@ -241,6 +241,54 @@ def test_workflow_without_first_frame_placeholder_ignores_the_frame(tmp_path):
     assert post.call_count == 1  # no upload
 
 
+PINNED_WORKFLOW = {
+    **CHAINED_WORKFLOW,
+    "1": {"class_type": "MiniMaxH3ImageToVideo", "inputs": {
+        **CHAINED_WORKFLOW["1"]["inputs"], "last_frame": ["10", 0]}},
+    "10": {"class_type": "LoadImage", "inputs": {"image": "{{last_frame}}"}},
+}
+
+
+def test_workflow_drops_the_last_frame_node_when_no_frame_is_given(workflow_file):
+    workflow_file.write_text(json.dumps(PINNED_WORKFLOW), encoding="utf-8")
+    workflow = comfyui.load_workflow("smoke", first_frame_name="mpt_f.png")
+    assert "10" not in workflow
+    assert "last_frame" not in workflow["1"]["inputs"]
+    assert workflow["9"]["inputs"]["image"] == "mpt_f.png"
+
+
+def test_workflow_loads_the_uploaded_last_frame(workflow_file):
+    workflow_file.write_text(json.dumps(PINNED_WORKFLOW), encoding="utf-8")
+    workflow = comfyui.load_workflow("smoke", last_frame_name="mpt_x.png")
+    assert workflow["10"]["inputs"]["image"] == "mpt_x.png"
+    assert workflow["1"]["inputs"]["last_frame"] == ["10", 0]
+    assert "9" not in workflow  # no first frame given
+
+
+def test_generate_video_refuses_a_last_frame_without_the_placeholder(workflow_file, tmp_path):
+    workflow_file.write_text(json.dumps(CHAINED_WORKFLOW), encoding="utf-8")
+    frame = tmp_path / "end.png"
+    frame.write_bytes(b"png")
+    with patch.object(comfyui.requests, "post") as post:
+        with pytest.raises(comfyui.ComfyUIError, match=r"\{\{last_frame\}\}"):
+            comfyui.generate_video("smoke", last_frame=str(frame))
+    post.assert_not_called()
+
+
+def test_generate_video_uploads_and_sends_the_last_frame(workflow_file, tmp_path):
+    workflow_file.write_text(json.dumps(PINNED_WORKFLOW), encoding="utf-8")
+    frame = tmp_path / "end.png"
+    frame.write_bytes(b"png")
+    done = _response({"p1": {"status": {"status_str": "success", "completed": True}, "outputs": HISTORY_OUTPUTS}})
+    posts = [_response({"name": "mpt_end.png", "subfolder": "", "type": "input"}), _response({"prompt_id": "p1"})]
+    with patch.object(comfyui.requests, "post", side_effect=posts) as post, \
+            patch.object(comfyui.requests, "get", return_value=done):
+        comfyui.generate_video("smoke", last_frame=str(frame))
+    sent = post.call_args_list[1].kwargs["json"]["prompt"]
+    assert sent["10"]["inputs"]["image"] == "mpt_end.png"
+    assert "9" not in sent
+
+
 def test_extract_last_frame_returns_the_final_frame(tmp_path):
     from PIL import Image
     from app.utils import utils
@@ -397,3 +445,261 @@ def test_wrapped_card_lines_fit_inside_the_text_width(text):
     lines = comfyui._wrap(draw, text, font, 900)
     assert all(draw.textlength(line, font=font) <= 900 for line in lines)
     assert "".join(lines).replace(" ", "") == text.replace(" ", "")
+
+
+STORY_PLAN = {"motions": ["M"], "shots": [{"take": 0, "event": "a"}, {"take": 0, "event": "b"}]}
+
+
+def _continuous_task(plan=STORY_PLAN, **extra):
+    from app.services import llm
+
+    with patch.object(llm, "generate_story_plan", return_value=plan) as planner:
+        params, generate_terms, download, save = _comfyui_task(
+            story_mode="continuous", generated=["[CUT] montage"], **extra)
+    return params, planner, generate_terms, download, save
+
+
+def test_continuous_task_plans_a_story_and_sends_composed_prompts():
+    from app.services.storyboard import compose_prompts
+
+    params, planner, generate_terms, download, save = _continuous_task()
+    assert planner.call_args.kwargs["amount"] == 2  # ceil(10s / 5s)
+    assert generate_terms.call_count == 0
+    assert download.call_args.kwargs["search_terms"] == compose_prompts(STORY_PLAN)
+    saved = save.call_args.args[3]
+    assert saved.story_plan == STORY_PLAN
+    assert saved.scene_prompts == compose_prompts(STORY_PLAN)
+
+
+def test_continuous_task_reuses_a_pinned_plan_without_the_llm():
+    from app.services.storyboard import compose_prompts
+
+    params, planner, _, download, _ = _continuous_task(story_plan=STORY_PLAN)
+    assert planner.call_count == 0
+    assert download.call_args.kwargs["search_terms"] == compose_prompts(STORY_PLAN)
+
+
+def test_continuous_task_keeps_the_prompts_its_trial_rendered():
+    # A job file's prompts are what the trial showed; recomposing with newer code would change them.
+    trial_prompts = ["[CUT] trial a", "[CONTINUE] trial b"]
+    params, planner, _, download, _ = _continuous_task(story_plan=STORY_PLAN, scene_prompts=trial_prompts)
+    assert planner.call_count == 0
+    assert download.call_args.kwargs["search_terms"] == trial_prompts
+
+
+def test_continuous_task_recomposes_prompts_that_do_not_match_the_plan():
+    from app.services.storyboard import compose_prompts
+
+    _, _, _, download, _ = _continuous_task(story_plan=STORY_PLAN, scene_prompts=["[CUT] one shot only"])
+    assert download.call_args.kwargs["search_terms"] == compose_prompts(STORY_PLAN)
+
+
+def test_continuous_task_falls_back_to_scene_prompts_when_planning_fails():
+    params, planner, generate_terms, download, _ = _continuous_task(plan={})
+    assert generate_terms.call_args.kwargs["scene_prompts"] is True
+    assert download.call_args.kwargs["search_terms"] == ["[CUT] montage"]
+
+
+def test_continuous_task_makes_one_video():
+    params, planner, _, download, _ = _continuous_task(video_count=3)
+    assert params.video_count == 1
+    assert planner.call_args.kwargs["amount"] == 2  # one video's worth of shots
+
+
+def test_montage_task_does_not_plan_a_story():
+    from app.services import llm
+
+    with patch.object(llm, "generate_story_plan") as planner:
+        _, generate_terms, _, _ = _comfyui_task(generated=["[CUT] a"])
+    assert planner.call_count == 0
+    assert generate_terms.call_count == 1
+
+
+def test_material_loop_records_each_shot_clip(tmp_path):
+    urls = iter(["http://u/1", "", "http://u/3"])
+    with patch.object(material.comfyui, "generate_video", side_effect=lambda term, **_: next(urls)), \
+            patch.object(material, "_save_generated_video_with_retry", side_effect=lambda url, *_: f"{tmp_path}/vid-{url[-1]}.mp4"), \
+            patch.object(material.comfyui, "extract_last_frame", return_value=""), \
+            patch.object(material, "_get_downloaded_video_duration", return_value=5.0), \
+            patch.object(material, "_persist_material_sources"), \
+            patch.object(material.task_artifacts, "patch_script_data") as patch_script:
+        material.download_videos(
+            task_id="t1", search_terms=["a", "b", "c"], source="comfyui",
+            audio_duration=10.0, max_clip_duration=5,
+        )
+    # Full paths: the clips may sit in a shared cache, not the task folder.
+    patch_script.assert_any_call(
+        "t1", shot_clips=[f"{tmp_path}/vid-1.mp4", "", f"{tmp_path}/vid-3.mp4"])
+
+
+def test_continuous_task_pins_a_random_bgm_file():
+    from app.models.schema import VideoParams
+    from app.services import task as task_service
+
+    params = VideoParams(video_subject="s", video_source="comfyui", story_mode="continuous",
+                         bgm_type="random", bgm_file="")
+    with patch.object(task_service.video, "get_bgm_file", return_value="/songs/output003.mp3"), \
+            patch.object(task_service.task_artifacts, "patch_script_data") as save:
+        task_service._pin_continuous_bgm("t", params, "script", ["kw"])
+    assert params.bgm_file == "/songs/output003.mp3"
+    assert save.call_args.kwargs["params"].bgm_file == "/songs/output003.mp3"
+
+
+def test_montage_task_keeps_random_bgm_random():
+    from app.models.schema import VideoParams
+    from app.services import task as task_service
+
+    params = VideoParams(video_subject="s", video_source="comfyui", bgm_type="random", bgm_file="")
+    with patch.object(task_service.task_artifacts, "patch_script_data") as save:
+        task_service._pin_continuous_bgm("t", params, "script", ["kw"])
+    assert params.bgm_file == "" and save.call_count == 0
+
+
+def test_pinning_random_bgm_keeps_the_shot_clips(tmp_path, monkeypatch):
+    from app.models.schema import VideoParams
+    from app.services import task as task_service
+    from app.utils import utils
+
+    monkeypatch.setattr(utils, "task_dir", lambda sub="": str(tmp_path / sub))
+    (tmp_path / "t").mkdir()
+    (tmp_path / "t" / "script.json").write_text(json.dumps(
+        {"script": "s", "search_terms": ["kw"], "params": {}, "shot_clips": ["vid-1.mp4"],
+         "material_sources": [{"provider": "comfyui"}]}), encoding="utf-8")
+    params = VideoParams(video_subject="s", video_source="comfyui", story_mode="continuous",
+                         bgm_type="random", bgm_file="")
+    with patch.object(task_service.video, "get_bgm_file", return_value="/songs/output003.mp3"):
+        task_service._pin_continuous_bgm("t", params, "s", ["kw"])
+    saved = json.loads((tmp_path / "t" / "script.json").read_text(encoding="utf-8"))
+    assert saved["shot_clips"] == ["vid-1.mp4"]
+    assert saved["material_sources"] == [{"provider": "comfyui"}]
+    assert saved["params"]["bgm_file"] == "/songs/output003.mp3"
+
+
+def test_continuous_task_replans_when_the_supplied_plan_is_malformed():
+    from app.services.storyboard import compose_prompts
+
+    bad = {"motions": ["M"], "shots": [{"take": 2, "event": "a"}]}
+    params, planner, _, download, _ = _continuous_task(story_plan=bad)
+    assert planner.call_count == 1
+    assert download.call_args.kwargs["search_terms"] == compose_prompts(STORY_PLAN)
+
+
+# The conftest stubs save_job_file for every test; this keeps the real one to test it.
+_REAL_SAVE_JOB_FILE = comfyui.save_job_file
+
+
+def test_a_clip_is_saved_as_shot_n_of_x_in_the_task_folder():
+    workflow = comfyui.load_workflow("x", save_as=comfyui.clip_name("t1", 3, 12))
+    assert workflow["2"]["inputs"]["filename_prefix"] == "MoneyPrinterTurbo/t1/MoneyPrinterTurbo_03of12"
+
+
+def test_trial_lowers_megapixels_and_literal_sizes_but_not_links(workflow_file):
+    workflow_file.write_text(json.dumps({
+        "1": {"class_type": "V", "inputs": {"prompt": "{{prompt}}", "width": ["7", 0], "height": ["7", 1]}},
+        "7": {"class_type": "ResolutionSelector", "inputs": {"megapixels": 0.4}},
+        "8": {"class_type": "EmptyLatent", "inputs": {"width": 1088, "height": 1920}},
+    }), encoding="utf-8")
+    workflow = comfyui.load_workflow("x", trial=True)
+    assert workflow["7"]["inputs"]["megapixels"] == comfyui.TRIAL_MEGAPIXELS
+    assert workflow["1"]["inputs"]["width"] == ["7", 0]
+    width, height = workflow["8"]["inputs"]["width"], workflow["8"]["inputs"]["height"]
+    assert width % 32 == 0 and height % 32 == 0
+    assert width * height <= comfyui.TRIAL_MEGAPIXELS * 1_000_000
+    assert comfyui.load_workflow("x")["7"]["inputs"]["megapixels"] == 0.4
+
+
+def test_job_file_is_uploaded_into_the_task_output_folder():
+    with patch.object(comfyui.requests, "post", return_value=SimpleNamespace(raise_for_status=lambda: None)) as post:
+        _REAL_SAVE_JOB_FILE("t1", {"schema": "s", "params": {"video_subject": "boat"}})
+    assert post.call_args.args[0] == "http://comfy.test:8188/upload/image"
+    name, data, _ = post.call_args.kwargs["files"]["image"]
+    assert name == comfyui.JOB_FILE_NAME
+    assert json.loads(data)["params"]["video_subject"] == "boat"
+    assert post.call_args.kwargs["data"] == {
+        "type": "output", "subfolder": "MoneyPrinterTurbo/t1", "overwrite": "true"}
+
+
+def test_job_file_failure_does_not_fail_the_task():
+    with patch.object(comfyui.requests, "post", side_effect=requests.ConnectionError("down")):
+        _REAL_SAVE_JOB_FILE("t1", {})
+
+
+def test_a_trial_clip_is_prefixed_so_the_full_render_keeps_it():
+    assert comfyui.clip_name("job", 3, 12, trial=True) == "MoneyPrinterTurbo/job/MoneyPrinterTurbo_trial_03of12"
+
+
+def test_material_loop_names_each_shot_n_of_x_in_the_job_folder_and_passes_trial(tmp_path):
+    with patch.object(material.comfyui, "generate_video", return_value="http://u/1") as gen, \
+            patch.object(material, "_save_generated_video_with_retry", return_value=f"{tmp_path}/1.mp4"), \
+            patch.object(material, "_get_downloaded_video_duration", return_value=5.0), \
+            patch.object(material, "_persist_material_sources"):
+        material.download_videos(
+            task_id="t1", search_terms=["a", "b"], source="comfyui",
+            audio_duration=9.0, max_clip_duration=5, comfyui_trial=True, comfyui_job_id="job",
+        )
+    assert [c.kwargs["save_as"] for c in gen.call_args_list] == [
+        "MoneyPrinterTurbo/job/MoneyPrinterTurbo_trial_01of02",
+        "MoneyPrinterTurbo/job/MoneyPrinterTurbo_trial_02of02"]
+    assert all(c.kwargs["trial"] is True for c in gen.call_args_list)
+
+
+def test_task_leaves_an_importable_job_file_before_rendering_clips():
+    from app.models.schema import VideoParams
+    from app.services import state as sm
+    from app.services import task as task_service
+
+    params = VideoParams(video_subject="boat", video_source="comfyui", trial=True,
+                         scene_prompts=["[CUT] A paper boat sets off."])
+    order = []
+    with (
+        patch.object(task_service.comfyui, "save_job_file",
+                     side_effect=lambda task_id, payload: order.append(("job", task_id, payload))),
+        patch.object(task_service.material, "download_videos",
+                     side_effect=lambda **kw: order.append(("clips", kw)) or ["a.mp4"]),
+        patch.object(sm.state, "update_task"),
+    ):
+        task_service.get_video_materials("t", params, [], audio_duration=5, video_script="A boat...")
+
+    (_, job_id, payload), (_, clips) = order
+    assert job_id == "t"
+    assert payload["schema"] == "moneyprinterturbo.settings-preset"
+    assert payload["params"]["video_script"] == "A boat..."
+    assert payload["params"]["trial"] is True
+    assert payload["params"]["scene_prompts"] == ["[CUT] A paper boat sets off."]
+    # The job file names its own folder, so importing it renders into the same one.
+    assert payload["params"]["job_id"] == "t"
+    assert clips["comfyui_trial"] is True
+    assert clips["comfyui_job_id"] == "t"
+
+
+def test_a_rerun_of_a_job_file_renders_into_the_jobs_folder():
+    from app.models.schema import VideoParams
+    from app.services import state as sm
+    from app.services import task as task_service
+
+    params = VideoParams(video_subject="boat", video_source="comfyui", job_id="trial-task",
+                         scene_prompts=["[CUT] A paper boat sets off."])
+    with (
+        patch.object(task_service.comfyui, "save_job_file") as save,
+        patch.object(task_service.material, "download_videos", return_value=["a.mp4"]) as download,
+        patch.object(sm.state, "update_task"),
+    ):
+        task_service.get_video_materials("full-task", params, [], audio_duration=5, video_script="A boat...")
+    assert save.call_args.args[0] == "trial-task"
+    assert download.call_args.kwargs["comfyui_job_id"] == "trial-task"
+
+
+def test_a_draft_leaves_no_job_file():
+    from app.models.schema import VideoParams
+    from app.services import state as sm
+    from app.services import task as task_service
+
+    params = VideoParams(video_subject="boat", video_source="comfyui", draft=True,
+                         scene_prompts=["[CUT] A paper boat sets off."])
+    with (
+        patch.object(task_service.comfyui, "save_job_file") as save,
+        patch.object(task_service.material, "render_comfyui_draft", return_value=["d.mp4"]),
+        patch.object(sm.state, "update_task"),
+    ):
+        task_service.get_video_materials("t", params, [], audio_duration=5, video_script="A boat...")
+    save.assert_not_called()

@@ -123,6 +123,15 @@ class VideoParams(BaseModel):
     scene_prompts: Optional[List[str]] = None
     # ComfyUI: render a placeholder card per shot instead of calling ComfyUI.
     draft: bool = False
+    # ComfyUI: render real clips at a low resolution, to check a job before the full render.
+    trial: bool = False
+    # ComfyUI: the job's folder in ComfyUI's output. Empty means this task's id; a rerun of
+    # a job file keeps the id it carries, so the full render lands beside its trial.
+    job_id: str = ""
+    # ComfyUI: "continuous" plans one subject in unbroken motion and keeps a storyboard.
+    story_mode: Literal["montage", "continuous"] = "montage"
+    # ComfyUI continuous story: {"motions": [str], "shots": [{"take": int, "event": str}]}.
+    story_plan: Optional[dict] = None
     video_aspect: Optional[VideoAspect] = VideoAspect.portrait
     video_fit_mode: VideoFitMode = VideoFitMode.cover
     image_motion: ImageMotion = ImageMotion.zoom
