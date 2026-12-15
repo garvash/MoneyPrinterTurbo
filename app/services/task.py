@@ -926,6 +926,8 @@ def get_video_materials(
             return None
     else:
         logger.info(f"\n\n## downloading videos from {params.video_source}")
+        if params.video_source == "comfyui" and not params.job_id:
+            params.job_id = task_id
         if params.video_source == "comfyui" and params.story_mode == "continuous":
             # One story, one take: a shot pool split across videos would break it.
             params.video_count = 1
@@ -940,8 +942,11 @@ def get_video_materials(
                     amount=max(1, math.ceil(audio_duration / max(1, params.video_clip_duration))),
                 )
             if plan:
+                # A rerun keeps the prompts its trial rendered, even if compose_prompts changed since.
+                keep_prompts = plan is params.story_plan and len(params.scene_prompts or []) == len(plan["shots"])
                 params.story_plan = plan
-                params.scene_prompts = storyboard.compose_prompts(plan)
+                if not keep_prompts:
+                    params.scene_prompts = storyboard.compose_prompts(plan)
                 # Saved with the task so the storyboard and "Regenerate Task" reuse it.
                 save_script_data(task_id, video_script, video_terms, params)
             else:
@@ -996,6 +1001,7 @@ def get_video_materials(
             generation_options["hiapi_video_settings"] = hiapi_video_settings
         if params.video_source == "comfyui":
             generation_options["comfyui_trial"] = params.trial
+            generation_options["comfyui_job_id"] = params.job_id
             # Pinned before the job file is written, so a rerun of the job mixes the same song.
             _pin_continuous_bgm(task_id, params, video_script, video_terms)
             save_comfyui_job_file(task_id, params, video_script)
@@ -1235,7 +1241,7 @@ def save_comfyui_job_file(task_id, params, video_script):
     """Leave the job next to its clips in ComfyUI, ready for the WebUI's Import Settings."""
     job = params.model_copy(update={"video_script": video_script}).model_dump(mode="json")
     comfyui.save_job_file(
-        task_id, settings_preset.build_settings_preset_payload(job, config.project_version)
+        params.job_id or task_id, settings_preset.build_settings_preset_payload(job, config.project_version)
     )
 
 

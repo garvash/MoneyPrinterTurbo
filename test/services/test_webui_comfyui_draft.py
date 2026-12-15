@@ -61,6 +61,12 @@ def test_restored_state_carries_the_story_plan():
     assert restored_state({"video_script": "s", "scene_prompts": ["[CUT] a"]})["plan"] is None
 
 
+def test_restored_state_carries_the_job_folder_of_its_shots():
+    stored = restored_state({"video_script": "s", "scene_prompts": ["[CUT] a"], "job_id": "trial-task"})
+    assert stored["job_id"] == "trial-task"
+    assert restored_state({"video_script": "s", "scene_prompts": ["[CUT] a"]})["job_id"] == ""
+
+
 def test_storyboard_polls_only_while_an_action_runs():
     # Every refresh re-sends each shot's clip, so an idle dialog must not poll.
     refresh = _refresh_seconds

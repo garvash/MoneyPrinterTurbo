@@ -101,10 +101,12 @@ def job_folder(task_id: str) -> str:
     return f"{OUTPUT_FOLDER}/{task_id}"
 
 
-def clip_name(task_id: str, number: int, total: int) -> str:
+def clip_name(job_id: str, number: int, total: int, *, trial: bool = False) -> str:
     """The save prefix for shot ``number`` of ``total``. ComfyUI appends its own _00001_
-    counter, so a redone shot lands next to the first try instead of replacing it."""
-    return f"{job_folder(task_id)}/{OUTPUT_FOLDER}_{number:02d}of{total:02d}"
+    counter, so a redone shot lands next to the first try instead of replacing it; a trial
+    clip is prefixed so the full render beside it is told apart."""
+    kind = "trial_" if trial else ""
+    return f"{job_folder(job_id)}/{OUTPUT_FOLDER}_{kind}{number:02d}of{total:02d}"
 
 
 def _name_output(workflow: dict, save_as: str) -> None:

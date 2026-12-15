@@ -202,7 +202,8 @@ def _render(task_id: str, board: dict, index: int, *, first_frame: str, last_fra
     _, prompt = comfyui.split_shot(board["prompts"][index])
     url = comfyui.generate_video(
         prompt, first_frame=first_frame, last_frame=last_frame, trial=board["params"].trial,
-        save_as=comfyui.clip_name(task_id, index + 1, len(board["prompts"])),
+        save_as=comfyui.clip_name(board["params"].job_id or task_id, index + 1, len(board["prompts"]),
+                                  trial=board["params"].trial),
     )
     path = material._save_generated_video_with_retry(url, utils.task_dir(task_id), "comfyui") if url else ""
     if not path:

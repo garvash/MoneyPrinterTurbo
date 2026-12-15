@@ -479,6 +479,21 @@ def test_continuous_task_reuses_a_pinned_plan_without_the_llm():
     assert download.call_args.kwargs["search_terms"] == compose_prompts(STORY_PLAN)
 
 
+def test_continuous_task_keeps_the_prompts_its_trial_rendered():
+    # A job file's prompts are what the trial showed; recomposing with newer code would change them.
+    trial_prompts = ["[CUT] trial a", "[CONTINUE] trial b"]
+    params, planner, _, download, _ = _continuous_task(story_plan=STORY_PLAN, scene_prompts=trial_prompts)
+    assert planner.call_count == 0
+    assert download.call_args.kwargs["search_terms"] == trial_prompts
+
+
+def test_continuous_task_recomposes_prompts_that_do_not_match_the_plan():
+    from app.services.storyboard import compose_prompts
+
+    _, _, _, download, _ = _continuous_task(story_plan=STORY_PLAN, scene_prompts=["[CUT] one shot only"])
+    assert download.call_args.kwargs["search_terms"] == compose_prompts(STORY_PLAN)
+
+
 def test_continuous_task_falls_back_to_scene_prompts_when_planning_fails():
     params, planner, generate_terms, download, _ = _continuous_task(plan={})
     assert generate_terms.call_args.kwargs["scene_prompts"] is True
@@ -609,17 +624,22 @@ def test_job_file_failure_does_not_fail_the_task():
         _REAL_SAVE_JOB_FILE("t1", {})
 
 
-def test_material_loop_names_each_shot_n_of_x_and_passes_trial(tmp_path):
+def test_a_trial_clip_is_prefixed_so_the_full_render_keeps_it():
+    assert comfyui.clip_name("job", 3, 12, trial=True) == "MoneyPrinterTurbo/job/MoneyPrinterTurbo_trial_03of12"
+
+
+def test_material_loop_names_each_shot_n_of_x_in_the_job_folder_and_passes_trial(tmp_path):
     with patch.object(material.comfyui, "generate_video", return_value="http://u/1") as gen, \
             patch.object(material, "_save_generated_video_with_retry", return_value=f"{tmp_path}/1.mp4"), \
             patch.object(material, "_get_downloaded_video_duration", return_value=5.0), \
             patch.object(material, "_persist_material_sources"):
         material.download_videos(
             task_id="t1", search_terms=["a", "b"], source="comfyui",
-            audio_duration=9.0, max_clip_duration=5, comfyui_trial=True,
+            audio_duration=9.0, max_clip_duration=5, comfyui_trial=True, comfyui_job_id="job",
         )
     assert [c.kwargs["save_as"] for c in gen.call_args_list] == [
-        "MoneyPrinterTurbo/t1/MoneyPrinterTurbo_01of02", "MoneyPrinterTurbo/t1/MoneyPrinterTurbo_02of02"]
+        "MoneyPrinterTurbo/job/MoneyPrinterTurbo_trial_01of02",
+        "MoneyPrinterTurbo/job/MoneyPrinterTurbo_trial_02of02"]
     assert all(c.kwargs["trial"] is True for c in gen.call_args_list)
 
 
@@ -640,13 +660,33 @@ def test_task_leaves_an_importable_job_file_before_rendering_clips():
     ):
         task_service.get_video_materials("t", params, [], audio_duration=5, video_script="A boat...")
 
-    (_, task_id, payload), (_, clips) = order
-    assert task_id == "t"
+    (_, job_id, payload), (_, clips) = order
+    assert job_id == "t"
     assert payload["schema"] == "moneyprinterturbo.settings-preset"
     assert payload["params"]["video_script"] == "A boat..."
     assert payload["params"]["trial"] is True
     assert payload["params"]["scene_prompts"] == ["[CUT] A paper boat sets off."]
+    # The job file names its own folder, so importing it renders into the same one.
+    assert payload["params"]["job_id"] == "t"
     assert clips["comfyui_trial"] is True
+    assert clips["comfyui_job_id"] == "t"
+
+
+def test_a_rerun_of_a_job_file_renders_into_the_jobs_folder():
+    from app.models.schema import VideoParams
+    from app.services import state as sm
+    from app.services import task as task_service
+
+    params = VideoParams(video_subject="boat", video_source="comfyui", job_id="trial-task",
+                         scene_prompts=["[CUT] A paper boat sets off."])
+    with (
+        patch.object(task_service.comfyui, "save_job_file") as save,
+        patch.object(task_service.material, "download_videos", return_value=["a.mp4"]) as download,
+        patch.object(sm.state, "update_task"),
+    ):
+        task_service.get_video_materials("full-task", params, [], audio_duration=5, video_script="A boat...")
+    assert save.call_args.args[0] == "trial-task"
+    assert download.call_args.kwargs["comfyui_job_id"] == "trial-task"
 
 
 def test_a_draft_leaves_no_job_file():

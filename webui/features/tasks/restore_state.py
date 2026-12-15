@@ -40,6 +40,8 @@ def restored_scene_prompts_state(params):
         "prompts": prompts,
         # A continuous story's shots come with the plan they were composed from.
         "plan": params.get("story_plan"),
+        # The shots' ComfyUI job folder: rendering them again lands beside the first render.
+        "job_id": params.get("job_id") or "",
     }
 
 
@@ -50,7 +52,7 @@ def draft_scene_prompts_state(script_data):
         return None
     return restored_scene_prompts_state(
         {"video_script": script_data.get("script"), "scene_prompts": params.get("scene_prompts"),
-         "story_plan": params.get("story_plan")}
+         "story_plan": params.get("story_plan"), "job_id": params.get("job_id")}
     )
 
 

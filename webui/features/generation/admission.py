@@ -211,6 +211,7 @@ def prepare_generation_inputs(
             stored_shots = draft_scene_prompts_state(_safe_load_task_script(last_draft))
         params.scene_prompts = pinned_scene_prompts(stored_shots, params.video_script)
         params.story_plan = stored_shots.get("plan") if params.scene_prompts else None
+        params.job_id = stored_shots.get("job_id", "") if params.scene_prompts else ""
         if not params.draft and not comfyui.is_enabled(config.snapshot_config_with_pending(config.app)):
             raise GenerationAdmissionError(tr("Please set the ComfyUI workflow path in Settings"))
 

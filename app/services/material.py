@@ -1038,6 +1038,7 @@ def download_videos(
     codex_image_context=None,
     hiapi_video_settings: hiapi_video.VideoSettings | None = None,
     comfyui_trial: bool = False,
+    comfyui_job_id: str = "",
 ) -> List[str]:
     """
     搜索并下载覆盖配音时长所需的素材，返回本地文件路径。
@@ -1170,6 +1171,7 @@ def download_videos(
             clip_speed=clip_speed,
             material_directory=material_directory,
             trial=comfyui_trial,
+            job_id=comfyui_job_id,
         )
     if source in {"openai_image", "codex_image", "useapi_image"}:
         # 与 WaveSpeed 相同的按需付费语义：文生图按张计费，逐段生成、凑够
@@ -1424,6 +1426,7 @@ def _download_videos_comfyui_on_demand(
     material_directory: str,
     clip_speed: float = 1.0,
     trial: bool = False,
+    job_id: str = "",
 ) -> List[str]:
     """Generate clips on the local ComfyUI one script keyword at a time.
 
@@ -1448,7 +1451,7 @@ def _download_videos_comfyui_on_demand(
             shot_clips.append("")
             video_url = comfyui.generate_video(
                 prompt, first_frame=first_frame, trial=trial,
-                save_as=comfyui.clip_name(task_id, number, len(search_terms)),
+                save_as=comfyui.clip_name(job_id or task_id, number, len(search_terms), trial=trial),
             )
             if not video_url:
                 continue
