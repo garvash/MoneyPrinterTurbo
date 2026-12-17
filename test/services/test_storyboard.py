@@ -209,6 +209,19 @@ def test_redo_names_the_shot_and_rewrites_the_job_file_with_the_edited_event(tas
     assert payload["params"]["story_plan"]["shots"][1]["event"] == "A bottle cap spins past."
 
 
+def test_redo_records_the_prompt_it_rendered_and_keeps_the_others(task, comfy):
+    """A full rerun upscales a trial clip only if its recorded prompt matches, so a redo
+    rendered with newer wording must record that wording."""
+    payload = _saved(task)
+    payload["params"]["scene_prompts"] = ["old 0", "old 1", "old 2"]
+    (task / "script.json").write_text(_json.dumps(payload), encoding="utf-8")
+    with patch.object(storyboard.comfyui, "save_job_file") as save:
+        storyboard.redo_from("t1", 0)
+    composed = compose_prompts(ACTION_PLAN)
+    assert _saved(task)["params"]["scene_prompts"] == [composed[0], composed[1], "old 2"]
+    assert save.call_args.args[1]["params"]["scene_prompts"] == [composed[0], composed[1], "old 2"]
+
+
 def test_redo_from_renders_a_missing_shot(task, comfy):
     payload = _saved(task)
     payload["shot_clips"] = ["vid-0.mp4", ""]

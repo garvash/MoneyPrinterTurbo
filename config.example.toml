@@ -292,6 +292,13 @@ metaso_minimax_run_timeout = 1800
 # and a cut starts fresh.
 comfyui_base_url = "http://127.0.0.1:8188"
 comfyui_workflow_path = ""
+# Optional. A trial renders smaller, and a full render at another size starts from
+# different noise, so it looks nothing like the trial. With this set, a full render
+# of a trial's job file upscales each unchanged shot's trial clip instead. Put the
+# literal text {{video}} in the workflow's Load Video file. Example (needs the
+# SeedVR2 custom nodes, which download their model on first use):
+# resource/comfyui/seedvr2_upscale_api.json
+comfyui_upscale_workflow_path = ""
 # Seconds to wait for one clip before stopping the task.
 comfyui_timeout = 1800
 

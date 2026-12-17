@@ -732,6 +732,12 @@ def _render_comfyui_provider_settings(app_settings, *, tr):
             "C:/path/to/workflow_api.json",
             "ComfyUI Workflow Path Help",
         ),
+        (
+            "comfyui_upscale_workflow_path",
+            "ComfyUI Upscale Workflow Path",
+            "resource/comfyui/seedvr2_upscale_api.json",
+            "ComfyUI Upscale Workflow Path Help",
+        ),
     ):
         value = st.text_input(
             tr(label),

@@ -364,6 +364,8 @@
     "ComfyUI Timeout (seconds)": "ComfyUI Timeout (seconds)",
     "Please set the ComfyUI workflow path in Settings": "Please set the **ComfyUI Workflow Path** in Settings",
     "ComfyUI Workflow Path Help": "A text-to-video workflow saved with Export (API). Put the text {{prompt}} where the scene prompt goes; each script keyword replaces it.",
+    "ComfyUI Upscale Workflow Path": "ComfyUI Upscale Workflow Path",
+    "ComfyUI Upscale Workflow Path Help": "Optional. A video upscale workflow saved with Export (API), with {{video}} as its Load Video file. When a full render reruns a trial's job file, each shot whose prompt is unchanged upscales the trial's clip instead of generating a new one, so the result looks like the trial. Example: resource/comfyui/seedvr2_upscale_api.json (SeedVR2).",
     "OpenAI Image API Key Help": "Optional für lokale oder kompatible Gateways ohne Authentifizierung.",
     "OpenAI Image Advanced Settings": "Erweiterte Bildeinstellungen",
     "OpenAI Image Size": "Bildgröße",

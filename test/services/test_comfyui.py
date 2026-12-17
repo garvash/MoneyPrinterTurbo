@@ -586,6 +586,7 @@ def test_continuous_task_replans_when_the_supplied_plan_is_malformed():
 
 # The conftest stubs save_job_file for every test; this keeps the real one to test it.
 _REAL_SAVE_JOB_FILE = comfyui.save_job_file
+_REAL_SAVE_FINAL_VIDEO = comfyui.save_final_video
 
 
 def test_a_clip_is_saved_as_shot_n_of_x_in_the_task_folder():
@@ -622,6 +623,25 @@ def test_job_file_is_uploaded_into_the_task_output_folder():
 def test_job_file_failure_does_not_fail_the_task():
     with patch.object(comfyui.requests, "post", side_effect=requests.ConnectionError("down")):
         _REAL_SAVE_JOB_FILE("t1", {})
+
+
+def test_final_video_is_uploaded_next_to_its_clips(tmp_path):
+    video = tmp_path / "final-1.mp4"
+    video.write_bytes(b"mp4")
+    with patch.object(comfyui.requests, "post", return_value=SimpleNamespace(raise_for_status=lambda: None)) as post:
+        _REAL_SAVE_FINAL_VIDEO("t1", str(video), 1, trial=True)
+    name, data, mime = post.call_args.kwargs["files"]["image"]
+    assert (name, mime) == ("MoneyPrinterTurbo_trial_final-1.mp4", "video/mp4")
+    assert post.call_args.kwargs["data"]["subfolder"] == "MoneyPrinterTurbo/t1"
+    assert comfyui.final_video_name(2) == "MoneyPrinterTurbo_final-2.mp4"
+
+
+def test_final_video_copy_failure_does_not_fail_the_task(tmp_path):
+    _REAL_SAVE_FINAL_VIDEO("t1", str(tmp_path / "missing.mp4"))
+    video = tmp_path / "final-1.mp4"
+    video.write_bytes(b"mp4")
+    with patch.object(comfyui.requests, "post", side_effect=requests.ConnectionError("down")):
+        _REAL_SAVE_FINAL_VIDEO("t1", str(video))
 
 
 def test_a_trial_clip_is_prefixed_so_the_full_render_keeps_it():
@@ -703,3 +723,95 @@ def test_a_draft_leaves_no_job_file():
     ):
         task_service.get_video_materials("t", params, [], audio_duration=5, video_script="A boat...")
     save.assert_not_called()
+
+
+UPSCALE_WORKFLOW = {
+    "1": {"class_type": "LoadVideo", "inputs": {"file": "{{video}}"}},
+    "7": {"class_type": "SaveVideo", "inputs": {"video": ["1", 0], "filename_prefix": "x"}},
+}
+
+
+@pytest.fixture
+def upscale_workflow(tmp_path):
+    path = tmp_path / "upscale_api.json"
+    path.write_text(json.dumps(UPSCALE_WORKFLOW), encoding="utf-8")
+    config.app["comfyui_upscale_workflow_path"] = str(path)
+    return path
+
+
+def test_upscale_uploads_the_trial_clip_and_saves_under_the_shot_name(tmp_path, upscale_workflow):
+    clip = tmp_path / "trial.mp4"
+    clip.write_bytes(b"mp4")
+    # ComfyUI lists the LoadVideo input first; it must not be taken for the result.
+    outputs = {"1": {"images": [{"filename": "mpt_up.mp4", "subfolder": "", "type": "input"}]},
+               **HISTORY_OUTPUTS}
+    done = _response({"p1": {"status": {"status_str": "success", "completed": True}, "outputs": outputs}})
+    posts = [_response({"name": "mpt_up.mp4"}), _response({"prompt_id": "p1"})]
+    with patch.object(comfyui.requests, "post", side_effect=posts) as post, \
+            patch.object(comfyui.requests, "get", return_value=done):
+        url = comfyui.upscale_video(str(clip), save_as="MoneyPrinterTurbo/job/MoneyPrinterTurbo_01of02")
+    upload, queued = post.call_args_list
+    name, _, mime = upload.kwargs["files"]["image"]
+    assert name.endswith(".mp4") and mime == "video/mp4"
+    workflow = queued.kwargs["json"]["prompt"]
+    assert workflow["1"]["inputs"]["file"] == "mpt_up.mp4"
+    assert workflow["7"]["inputs"]["filename_prefix"] == "MoneyPrinterTurbo/job/MoneyPrinterTurbo_01of02"
+    assert "filename=mpt_00001_.mp4" in url and "type=output" in url
+
+
+def test_upscale_workflow_without_video_placeholder_is_rejected(tmp_path, upscale_workflow):
+    upscale_workflow.write_text(json.dumps({"1": {"class_type": "LoadVideo", "inputs": {"file": "a.mp4"}}}),
+                                encoding="utf-8")
+    with pytest.raises(comfyui.ComfyUIError, match="placeholder"):
+        comfyui.upscale_video(str(tmp_path / "trial.mp4"))
+
+
+def _trial_board(tmp_path, prompts, *, trial=True):
+    from app.models.schema import VideoParams
+
+    clips = []
+    for number in range(len(prompts)):
+        clip = tmp_path / f"trial{number}.mp4"
+        clip.write_bytes(b"mp4")
+        clips.append(str(clip))
+    return {"prompts": ["composed with newer wording"] * len(prompts), "clips": clips,
+            "params": VideoParams(video_subject="boat", trial=trial, scene_prompts=prompts)}
+
+
+def test_a_full_rerun_upscales_only_the_trial_shots_whose_prompt_is_unchanged(tmp_path, upscale_workflow):
+    board = _trial_board(tmp_path, ["[CUT] a", "[CONTINUE] b"])
+    with patch.object(material.storyboard, "load", return_value=board) as load:
+        clips = material._trial_clips("full", "job", ["[CUT] a", "[CONTINUE] b edited", "[CUT] c"], False)
+    load.assert_called_once_with("job")
+    # Matched against the prompts the trial rendered, not the plan composed again.
+    assert clips == [board["clips"][0], "", ""]
+
+
+def test_no_trial_clips_for_a_trial_a_first_run_a_full_job_or_without_the_upscale_workflow(
+        tmp_path, upscale_workflow):
+    board = _trial_board(tmp_path, ["[CUT] a"])
+    with patch.object(material.storyboard, "load", return_value=board):
+        assert material._trial_clips("full", "job", ["[CUT] a"], True) == []
+        assert material._trial_clips("job", "job", ["[CUT] a"], False) == []
+    with patch.object(material.storyboard, "load", return_value=_trial_board(tmp_path, ["[CUT] a"], trial=False)):
+        assert material._trial_clips("full", "job", ["[CUT] a"], False) == []
+    config.app["comfyui_upscale_workflow_path"] = ""
+    with patch.object(material.storyboard, "load", return_value=board):
+        assert material._trial_clips("full", "job", ["[CUT] a"], False) == []
+
+
+def test_material_loop_upscales_trial_clips_and_generates_the_rest(tmp_path):
+    with patch.object(material, "_trial_clips", return_value=["trial1.mp4", "", "trial3.mp4"]), \
+            patch.object(material.comfyui, "upscale_video", side_effect=["http://u/1", ""]) as upscale, \
+            patch.object(material.comfyui, "generate_video", return_value="http://g") as gen, \
+            patch.object(material, "_save_generated_video_with_retry", return_value=f"{tmp_path}/c.mp4"), \
+            patch.object(material, "_get_downloaded_video_duration", return_value=5.0), \
+            patch.object(material, "_persist_material_sources"):
+        material.download_videos(
+            task_id="full", search_terms=["[CUT] a", "[CUT] b", "[CUT] c"], source="comfyui",
+            audio_duration=14.0, max_clip_duration=5, comfyui_job_id="job",
+        )
+    assert [c.args[0] for c in upscale.call_args_list] == ["trial1.mp4", "trial3.mp4"]
+    assert upscale.call_args_list[0].kwargs["save_as"] == "MoneyPrinterTurbo/job/MoneyPrinterTurbo_01of03"
+    # Shot 2 had no trial clip; shot 3's upscale failed, so it is generated instead.
+    assert [c.args[0] for c in gen.call_args_list] == ["b", "c"]

@@ -197,8 +197,13 @@ def _first_frame(board: dict, index: int) -> str:
 def _render(task_id: str, board: dict, index: int, *, first_frame: str, last_frame: str = "") -> str:
     from app.services import material, task
 
+    # scene_prompts records what each clip was rendered with: a rerun renders those, and
+    # upscales a trial's clip only when its prompt still matches.
+    prompts = rendered_prompts(board)
+    prompts[index] = board["prompts"][index]
+    params = board["params"].model_copy(update={"scene_prompts": prompts})
     # The job file in ComfyUI's output follows edited events, so importing it reruns this story.
-    task.save_comfyui_job_file(task_id, board["params"], board["script"])
+    task.save_comfyui_job_file(task_id, params, board["script"])
     _, prompt = comfyui.split_shot(board["prompts"][index])
     url = comfyui.generate_video(
         prompt, first_frame=first_frame, last_frame=last_frame, trial=board["params"].trial,
@@ -213,9 +218,17 @@ def _render(task_id: str, board: dict, index: int, *, first_frame: str, last_fra
     clips[index] = os.path.basename(path)
     while clips and not clips[-1]:
         clips.pop()
-    _write(task_id, shot_clips=clips)
+    _write(task_id, shot_clips=clips, params={"scene_prompts": prompts})
     board["clips"][index] = path
+    board["params"] = params
     return path
+
+
+def rendered_prompts(board: dict) -> list[str]:
+    """The prompt each shot's clip was rendered with. The plan's composed prompts can
+    differ: composing wording changes between versions."""
+    saved = list(board["params"].scene_prompts or [])
+    return saved if len(saved) == len(board["prompts"]) else list(board["prompts"])
 
 
 def redo_shot(task_id: str, index: int) -> str:
@@ -289,6 +302,7 @@ def rebuild(task_id: str) -> str:
         params=params,
         bgm_file_override=bgm_override,
     )
+    comfyui.save_final_video(params.job_id or task_id, final, trial=params.trial)
     sm.state.update_task(
         task_id, state=const.TASK_STATE_COMPLETE, progress=100,
         videos=[final], combined_videos=[combined],

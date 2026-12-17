@@ -43,6 +43,7 @@ from app.services import (
     modelflare_video,
     muapi,
     ofox,
+    storyboard,
     task_artifacts,
     useapi,
     video,
@@ -1417,6 +1418,27 @@ def _download_videos_wavespeed_on_demand(
     return video_paths
 
 
+def _trial_clips(task_id: str, job_id: str, prompts: List[str], trial: bool) -> List[str]:
+    """Per shot, the clip of the trial this full render reruns; "" where the shot's
+    prompt changed or the trial has no clip, so it is generated instead.
+
+    shortcut: only a continuous-story trial has a storyboard to read; read
+    shot_clips directly if montage trials should be upscaled too.
+    """
+    if trial or not job_id or job_id == task_id or not comfyui.upscale_enabled():
+        return []
+    board = storyboard.load(job_id)
+    if not board or not board["params"].trial:
+        return []
+    shots = dict(enumerate(zip(storyboard.rendered_prompts(board), board["clips"])))
+    clips = []
+    for index, prompt in enumerate(prompts):
+        trial_prompt, clip = shots.get(index, ("", ""))
+        clips.append(clip if trial_prompt == prompt and clip and os.path.isfile(clip) else "")
+    logger.info(f"upscaling {sum(map(bool, clips))} of {len(prompts)} shots from trial {job_id}")
+    return clips
+
+
 def _download_videos_comfyui_on_demand(
     *,
     task_id: str,
@@ -1440,6 +1462,7 @@ def _download_videos_comfyui_on_demand(
     total_duration = 0.0
     chain_frames = comfyui.uses_first_frame()
     first_frame = ""
+    trial_clips = _trial_clips(task_id, job_id, search_terms, trial)
     try:
         for number, search_term in enumerate(search_terms, start=1):
             if total_duration >= audio_duration:
@@ -1449,10 +1472,15 @@ def _download_videos_comfyui_on_demand(
                 # A story cut starts fresh, even if the clip before it failed.
                 first_frame = ""
             shot_clips.append("")
-            video_url = comfyui.generate_video(
-                prompt, first_frame=first_frame, trial=trial,
-                save_as=comfyui.clip_name(job_id or task_id, number, len(search_terms), trial=trial),
-            )
+            save_as = comfyui.clip_name(job_id or task_id, number, len(search_terms), trial=trial)
+            trial_clip = trial_clips[number - 1] if number <= len(trial_clips) else ""
+            video_url = comfyui.upscale_video(trial_clip, save_as=save_as) if trial_clip else ""
+            if trial_clip and not video_url:
+                logger.warning(f"upscaling trial shot {number} failed; generating it instead")
+            if not video_url:
+                video_url = comfyui.generate_video(
+                    prompt, first_frame=first_frame, trial=trial, save_as=save_as,
+                )
             if not video_url:
                 continue
             saved_video_path = _save_generated_video_with_retry(

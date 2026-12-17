@@ -521,6 +521,8 @@
     "ComfyUI Timeout (seconds)": "ComfyUI 超时（秒）",
     "Please set the ComfyUI workflow path in Settings": "请在设置中配置 **ComfyUI 工作流路径**",
     "ComfyUI Workflow Path Help": "用 Export (API) 导出的文生视频工作流。在场景提示词处写入 {{prompt}}，每个脚本关键词会替换它。",
+    "ComfyUI Upscale Workflow Path": "ComfyUI 放大工作流路径",
+    "ComfyUI Upscale Workflow Path Help": "可选。用 Export (API) 导出的视频放大工作流，Load Video 的文件写 {{video}}。全分辨率重跑试渲染的任务文件时，提示词未变的镜头会放大试渲染片段而不是重新生成，成片与试渲染一致。示例：resource/comfyui/seedvr2_upscale_api.json（SeedVR2）。",
     "OpenAI Image API Key Help": "可选。不需要鉴权的本地或兼容网关可以留空。",
     "OpenAI Image Advanced Settings": "高级图片设置",
     "OpenAI Image Size": "图片尺寸",

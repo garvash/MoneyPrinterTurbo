@@ -121,6 +121,22 @@ class TestTaskService(unittest.TestCase):
             params.video_fit_mode,
         )
 
+    def test_a_comfyui_final_video_is_copied_into_its_job_folder(self):
+        """The finished video must land next to the clips, not only in storage/tasks."""
+        params = VideoParams(video_subject="boat", video_count=1, video_source="comfyui",
+                             job_id="job-1", trial=True)
+        with (
+            patch.object(tm.video, "combine_videos"),
+            patch.object(tm.video, "generate_video"),
+            patch.object(tm.sm.state, "update_task"),
+            patch.object(tm.comfyui, "save_final_video") as save,
+        ):
+            finals, _, _ = tm.generate_final_videos(
+                task_id="task-1", params=params, downloaded_videos=["clip.mp4"],
+                audio_file="audio.mp3", subtitle_path="", audio_duration=5,
+            )
+        save.assert_called_once_with("job-1", finals[0], 1, trial=True)
+
     def test_stage_progress_reporter_maps_fraction_into_stage_range(self):
         """
         阶段内 0~1 的完成比例要换算到该阶段占用的进度区间，并保留任务已有的

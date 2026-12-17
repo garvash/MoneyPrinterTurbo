@@ -1405,6 +1405,8 @@ def generate_final_videos(
                 }
             )
 
+        if params.video_source == "comfyui":
+            comfyui.save_final_video(params.job_id or task_id, final_video_path, index, trial=params.trial)
         final_video_paths.append(final_video_path)
         combined_video_paths.append(combined_video_path)
         _progress += 50 / params.video_count / 2

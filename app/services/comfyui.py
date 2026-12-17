@@ -30,6 +30,8 @@ FIRST_FRAME_PLACEHOLDER = "{{first_frame}}"
 # Optional: a LoadImage node set to this pins a redone clip's ending, so the clips
 # after it still join. Without a frame the node is dropped too.
 LAST_FRAME_PLACEHOLDER = "{{last_frame}}"
+# The upscale workflow's LoadVideo file: the trial clip to upscale.
+VIDEO_PLACEHOLDER = "{{video}}"
 # Scene prompts start with one of these: a cut starts fresh, a continue chains.
 CUT_TAG = "[CUT]"
 CONTINUE_TAG = "[CONTINUE]"
@@ -142,20 +144,40 @@ def _lower_resolution(workflow: dict) -> bool:
     return lowered
 
 
-def save_job_file(task_id: str, payload: dict) -> None:
-    """Put the job file next to the task's clips in ComfyUI's output. Never fails the task."""
-    root = _base_url()
-    data = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+def _save_to_job_folder(job_id: str, name: str, data, mime: str, what: str, timeout: int) -> None:
+    """Upload a file into the job's folder in ComfyUI's output. Never fails the task."""
     try:
         response = requests.post(
-            f"{root}/upload/image",
-            files={"image": (JOB_FILE_NAME, data, "application/json")},
-            data={"type": "output", "subfolder": job_folder(task_id), "overwrite": "true"},
-            timeout=30,
+            f"{_base_url()}/upload/image",
+            files={"image": (name, data, mime)},
+            data={"type": "output", "subfolder": job_folder(job_id), "overwrite": "true"},
+            timeout=timeout,
         )
         response.raise_for_status()
     except requests.RequestException as exc:
-        logger.warning(f"could not save the job file to ComfyUI's output: {exc}")
+        logger.warning(f"could not save the {what} to ComfyUI's output: {exc}")
+
+
+def save_job_file(task_id: str, payload: dict) -> None:
+    """Put the job file next to the task's clips in ComfyUI's output."""
+    data = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+    _save_to_job_folder(task_id, JOB_FILE_NAME, data, "application/json", "job file", 30)
+
+
+def final_video_name(index: int = 1, *, trial: bool = False) -> str:
+    kind = "trial_" if trial else ""
+    return f"{OUTPUT_FOLDER}_{kind}final-{index}.mp4"
+
+
+def save_final_video(job_id: str, video_path: str, index: int = 1, *, trial: bool = False) -> None:
+    """Put the finished video next to its clips and job file, where the user looks for it.
+    The task folder keeps its own copy for the WebUI."""
+    try:
+        with open(video_path, "rb") as video:
+            _save_to_job_folder(job_id, final_video_name(index, trial=trial), video,
+                                "video/mp4", "final video", 300)
+    except OSError as exc:
+        logger.warning(f"could not read the final video to copy it to ComfyUI: {exc}")
 
 
 def split_shot(prompt: str) -> tuple[bool, str]:
@@ -252,20 +274,21 @@ def extract_last_frame(video_path: str) -> str:
     return frame_path if os.path.isfile(frame_path) else ""
 
 
-def _upload_image(root: str, image_path: str) -> str:
-    name = f"mpt_{uuid.uuid4().hex}.png"
+def _upload_image(root: str, image_path: str, *, what: str = "first frame",
+                  suffix: str = ".png", mime: str = "image/png") -> str:
+    name = f"mpt_{uuid.uuid4().hex}{suffix}"
     try:
         with open(image_path, "rb") as file:
             response = requests.post(
                 f"{root}/upload/image",
-                files={"image": (name, file, "image/png")},
-                timeout=60,
+                files={"image": (name, file, mime)},
+                timeout=300,
             )
     except (OSError, requests.RequestException) as exc:
-        raise ComfyUIError(f"cannot upload first frame to ComfyUI at {root}: {exc}") from exc
+        raise ComfyUIError(f"cannot upload {what} to ComfyUI at {root}: {exc}") from exc
     if response.status_code != 200:
         raise ComfyUIError(
-            f"ComfyUI rejected the first frame upload (HTTP {response.status_code}): "
+            f"ComfyUI rejected the {what} upload (HTTP {response.status_code}): "
             f"{response.text[:500]}"
         )
     result = response.json() or {}
@@ -273,13 +296,11 @@ def _upload_image(root: str, image_path: str) -> str:
     return f"{subfolder}/{result['name']}" if subfolder else str(result.get("name") or name)
 
 
-def load_workflow(
-    prompt: str, first_frame_name: str = "", last_frame_name: str = "", *,
-    save_as: str = "", trial: bool = False,
-) -> dict:
-    path = str(config.app.get("comfyui_workflow_path", "") or "").strip()
+def _read_workflow(key: str) -> tuple[dict, str]:
+    """The API-format workflow at config ``key``, and its raw text."""
+    path = str(config.app.get(key, "") or "").strip()
     if not path:
-        raise ComfyUIError("comfyui_workflow_path is not set")
+        raise ComfyUIError(f"{key} is not set")
     try:
         with open(path, encoding="utf-8") as file:
             text = file.read()
@@ -293,6 +314,14 @@ def load_workflow(
             "ComfyUI workflow must be exported with 'Export (API)', "
             "not the regular 'Save' format"
         )
+    return workflow, text
+
+
+def load_workflow(
+    prompt: str, first_frame_name: str = "", last_frame_name: str = "", *,
+    save_as: str = "", trial: bool = False,
+) -> dict:
+    workflow, text = _read_workflow("comfyui_workflow_path")
     if PROMPT_PLACEHOLDER not in text:
         raise ComfyUIError(
             f"ComfyUI workflow has no {PROMPT_PLACEHOLDER} placeholder; put it "
@@ -321,6 +350,9 @@ def _find_video_url(root: str, prompt_id: str, outputs: Any) -> str:
                 if not isinstance(file, dict):
                     continue
                 filename = str(file.get("filename") or "")
+                # A LoadVideo node lists its input file too; only a saved video is the result.
+                if file.get("type", "output") != "output":
+                    continue
                 if filename.lower().endswith(VIDEO_EXTENSIONS):
                     query = urlencode({
                         "filename": filename,
@@ -358,6 +390,34 @@ def generate_video(
     workflow = load_workflow(
         prompt, first_frame_name, last_frame_name, save_as=save_as, trial=trial
     )
+    return _run(root, workflow, f"prompt={prompt!r}")
+
+
+def upscale_enabled() -> bool:
+    return bool(str(config.app.get("comfyui_upscale_workflow_path", "") or "").strip())
+
+
+def upscale_video(video_path: str, *, save_as: str = "") -> str:
+    """Upscale a trial clip with the upscale workflow; same returns and raises as
+    :func:`generate_video`. Another render at full size starts from unrelated noise and
+    looks nothing like the trial, so a full render upscales the trial's clips instead."""
+    workflow, text = _read_workflow("comfyui_upscale_workflow_path")
+    if VIDEO_PLACEHOLDER not in text:
+        raise ComfyUIError(
+            f"ComfyUI upscale workflow has no {VIDEO_PLACEHOLDER} placeholder; put it "
+            "in the file of its Load Video node"
+        )
+    root = _base_url()
+    name = _upload_image(root, video_path, what="trial clip", suffix=".mp4", mime="video/mp4")
+    workflow = _fill_placeholder(workflow, VIDEO_PLACEHOLDER, name)
+    if save_as:
+        _name_output(workflow, save_as)
+    return _run(root, workflow, f"upscale={os.path.basename(video_path)}")
+
+
+def _run(root: str, workflow: dict, label: str) -> str:
+    """Queue ``workflow`` and wait for it; the ``/view`` URL of its video, "" if the job
+    failed, :class:`ComfyUIError` if ComfyUI is unreachable or the job times out."""
     generation_progress.submitting("comfyui")
     try:
         response = requests.post(
@@ -375,7 +435,7 @@ def generate_video(
     prompt_id = str((response.json() or {}).get("prompt_id") or "")
     if not prompt_id:
         raise ComfyUIError("ComfyUI accepted the workflow without a prompt_id")
-    logger.info(f"comfyui job queued: prompt_id={prompt_id}, prompt={prompt!r}")
+    logger.info(f"comfyui job queued: prompt_id={prompt_id}, {label}")
 
     deadline = time.monotonic() + _timeout_seconds()
     while time.monotonic() < deadline:
