@@ -158,6 +158,7 @@ def test_idle_authorization_link_renews_before_expiry():
 
     with (
         patch.object(config, "app", {}),
+        patch.object(config, "try_save_config", return_value=True),
         patch.object(oauth, "request_device_code", side_effect=issue) as issuer,
         patch.object(oauth, "poll_token") as poll,
         patch.object(kimi_login.time, "time", return_value=now) as clock,
